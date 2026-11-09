@@ -1,0 +1,25 @@
+diff --git a/stretch_mujoco/stretch_mujoco_simulator.py b/stretch_mujoco/stretch_mujoco_simulator.py
+index b5ef605..60a98a5 100644
+--- a/stretch_mujoco/stretch_mujoco_simulator.py
++++ b/stretch_mujoco/stretch_mujoco_simulator.py
+@@ -2,6 +2,7 @@ import atexit
+ from multiprocessing import Lock, Manager, Process
+ 
+ import multiprocessing
++import os
+ import platform
+ import signal
+ import sys
+@@ -91,9 +92,9 @@ class StretchMujocoSimulator:
+ 
+         if platform.system() == "Darwin" and mujoco_server is MujocoServerPassive:
+             # On a mac, the process for MujocoServerPassive needs to be started with mjpython
+-            mjpython_path = sys.executable.replace("bin/python3", "bin/mjpython").replace(
+-                "bin/python", "bin/mjpython"
+-            )
++            # Resolve mjpython next to the interpreter. (String-replacing "bin/python3" breaks on
++            # interpreters named e.g. "python3.12", as in conda/pixi envs -> "mjpython.12".)
++            mjpython_path = os.path.join(os.path.dirname(sys.executable), "mjpython")
+             print(f"{mjpython_path=}")
+             multiprocessing.set_executable(mjpython_path)
+ 

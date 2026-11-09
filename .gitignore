@@ -28,3 +28,13 @@ MUJOCO_LOG.TXT
 .vscode/
 .idea/
 *.swp
+
+# Native macOS setup (pixi / RoboStack)
+.pixi/
+# Third-party clones (see pixi.toml and activate.sh): stretch_mujoco at the root, stretch_ros2 in ament_ws/src
+stretch_mujoco/
+ament_ws/
+# Simulation outputs (videos, frames, logs); benchmark results in sim/out/bench/ are kept
+sim/build/
+sim/out/*
+!sim/out/bench/
