@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.ipynb_checkpoints/
+
+# ROS 2 / colcon build output
+build/
+install/
+log/
+
+# ROS bag recordings (large)
+rosbag2_*/
+*.db3
+*.mcap
+
+# Raw camera captures and other large data
+data/raw/
+
+# MuJoCo
+MUJOCO_LOG.TXT
+
+# OS / editor
+.DS_Store
+.vscode/
+.idea/
+*.swp
