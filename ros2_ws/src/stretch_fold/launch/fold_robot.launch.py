@@ -1,44 +1,69 @@
-"""Real robot: only the fold node. Start the driver and head camera first (on the robot):
+"""Real robot: the fold node, recording every run. Start the driver and head camera first:
 
     ros2 launch stretch_core stretch_driver.launch.py mode:=position
     ros2 launch stretch_core d435i_high_resolution.launch.py
-    ros2 launch stretch_fold fold_robot.launch.py table_z:=0.74
+    ros2 launch stretch_fold fold_robot.launch.py table_z:=0.74 \\
+        shirt:="red tee S" surface:="black EVA mat" operator:=sean notes:="nail tips v1"
+
+Each run is recorded to its own directory, runs_dir/<YYYYmmdd-HHMMSS>[_tag]:
+run.json, events.jsonl, captures/, plan.json (from the node) and bag/ (rosbag2, joint states,
+odom, TF, driver status; add record_camera:=true for the raw camera streams). Afterwards:
+
+    ros2 run stretch_fold label_run <run_dir> --success yes --photo result.jpg
+    ros2 run stretch_fold replay <run_dir>
 
 Park the robot with its base under the table edge, arm side facing the table, the shirt laid
 hem-toward-robot in front of it; odom starts where the driver was launched.
 """
 
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument
+from launch.actions import DeclareLaunchArgument, OpaqueFunction, RegisterEventHandler, Shutdown
+from launch.event_handlers import OnProcessExit
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
-from launch_ros.parameter_descriptions import ParameterValue
+
+from stretch_fold.recording import bag_process, new_run_dir
+
+ARGS = {
+    "table_z": "0.74",
+    "layer_thickness": "0.002",  # real t-shirt layer
+    "max_steps": "7",
+    "use_fixer": "false",
+    "traj": "flat",
+    "height_ratio": "1.0",
+    "grasp_check": "gripper_pos",
+    "grasp_held_margin": "0.05",  # re-measure on the robot: empty close vs a pinch of your shirt
+    # recording
+    "runs_dir": "~/stretch_fold_runs",
+    "tag": "",
+    "record_bag": "true",
+    "record_camera": "false",
+    "shirt": "",
+    "surface": "",
+    "operator": "",
+    "notes": "",
+}
+
+
+def _setup(context):
+    lc = lambda n: LaunchConfiguration(n).perform(context)
+    out = new_run_dir(lc("runs_dir"), lc("tag"))
+    params = {
+        "table_z": float(lc("table_z")), "layer_thickness": float(lc("layer_thickness")),
+        "max_steps": int(lc("max_steps")), "use_fixer": lc("use_fixer") == "true", "traj": lc("traj"),
+        "height_ratio": float(lc("height_ratio")), "grasp_check": lc("grasp_check"),
+        "grasp_held_margin": float(lc("grasp_held_margin")), "out_dir": str(out), "record": True,
+        "meta_shirt": lc("shirt"), "meta_surface": lc("surface"), "meta_operator": lc("operator"),
+        "meta_notes": lc("notes"),
+    }
+    fold = Node(package="stretch_fold", executable="fold_node", output="screen", emulate_tty=True, parameters=[params])
+    actions = [fold, RegisterEventHandler(OnProcessExit(target_action=fold, on_exit=[Shutdown(reason="fold finished")]))]
+    if lc("record_bag") == "true":
+        actions.insert(0, bag_process(out, camera=lc("record_camera") == "true"))
+    print(f"[stretch_fold] recording this run to {out}")
+    return actions
 
 
 def generate_launch_description():
-    args = {
-        "table_z": "0.74",
-        "layer_thickness": "0.002",  # real t-shirt layer
-        "max_steps": "7",
-        "out_dir": "/tmp/stretch_fold",
-        "use_fixer": "false",
-        "traj": "flat",
-        "height_ratio": "1.0",
-        "grasp_check": "gripper_pos",
-        "grasp_held_margin": "0.05",  # re-measure on the robot: empty close vs a pinch of your shirt
-    }
-    decl = [DeclareLaunchArgument(k, default_value=v) for k, v in args.items()]
-    typed = {
-        "table_z": ParameterValue(LaunchConfiguration("table_z"), value_type=float),
-        "layer_thickness": ParameterValue(LaunchConfiguration("layer_thickness"), value_type=float),
-        "max_steps": ParameterValue(LaunchConfiguration("max_steps"), value_type=int),
-        "out_dir": LaunchConfiguration("out_dir"),
-        "use_fixer": ParameterValue(LaunchConfiguration("use_fixer"), value_type=bool),
-        "traj": LaunchConfiguration("traj"),
-        "height_ratio": ParameterValue(LaunchConfiguration("height_ratio"), value_type=float),
-        "grasp_check": LaunchConfiguration("grasp_check"),
-        "grasp_held_margin": ParameterValue(LaunchConfiguration("grasp_held_margin"), value_type=float),
-    }
-    return LaunchDescription(decl + [
-        Node(package="stretch_fold", executable="fold_node", output="screen", emulate_tty=True, parameters=[typed]),
-    ])
+    return LaunchDescription([DeclareLaunchArgument(k, default_value=v) for k, v in ARGS.items()]
+                             + [OpaqueFunction(function=_setup)])

@@ -321,8 +321,15 @@ def main():
     ap.add_argument("--scale", type=float, default=1.0)
     ap.add_argument("--friction", type=float, default=0.7)
     ap.add_argument("--table-friction", type=float, default=0.6, help="tabletop friction; a rubber mat is ~1.2")
+    ap.add_argument("--from-run", default=None,
+                    help="recorded run dir: lay the shirt where that run's robot detected it (overrides --yaw/--dx/--dy/--scale)")
     a = ap.parse_args(remove_ros_args(sys.argv)[1:])
     shirt_kw = {"yaw": float(np.radians(a.yaw)),"center": (a.dx, -0.40 + a.dy), "scale": a.scale, "friction": a.friction}
+    if a.from_run:
+        from fold.runs import shirt_kw_from_run
+
+        shirt_kw.update(shirt_kw_from_run(a.from_run))
+        print(f"[fold sim] shirt from run {a.from_run}: {shirt_kw}", flush=True)
     build(shirt_kw, table_friction=a.table_friction)
 
     from stretch_mujoco_driver import stretch_mujoco_driver as drv

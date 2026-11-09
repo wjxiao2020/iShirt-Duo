@@ -335,11 +335,19 @@ if __name__ == "__main__":
     ap.add_argument("--table-friction", type=float, default=None, help="tabletop friction (default 0.6; rubber mat ~1.2)")
     ap.add_argument("--bar-width", type=float, default=0.0, help="wide bar fingertips of this length (m)")
     ap.add_argument("--bar-on", default="sleeve_left,sleeve_right,side_left,side_right,half")
+    ap.add_argument("--from-run", default=None,
+                    help="recorded run dir (real robot or ROS sim): lay the shirt where that run detected it")
     ap.add_argument("--tag", default="")
     a = ap.parse_args()
+    shirt_kw = {"yaw": np.radians(a.yaw_deg), **({"rgba": a.color} if a.color else {})}
+    if a.from_run:
+        from fold.runs import shirt_kw_from_run
+
+        shirt_kw.update(shirt_kw_from_run(a.from_run))
+        print(f"shirt from run {a.from_run}: {shirt_kw}", flush=True)
     main(video=not a.no_video, lift_frac=a.lift_frac, overshoot=a.overshoot, place_height=a.place_height,
          friction=a.friction, perceive=a.perceive, tag=a.tag, stack_aware=not a.fixed_release,
          variant=a.variant, targets=a.targets, inspect=a.inspect, max_fixes=a.max_fixes, frame=a.frame,
          segment=a.segment, all_layers=a.all_layers, fix_after=tuple(a.fix_after.split(",")),
          traj=a.traj, height_ratio=a.height_ratio, carry_time=a.carry_time, table_friction=a.table_friction,
-         bar_width=a.bar_width, bar_on=tuple(a.bar_on.split(",")), shirt_kw={"yaw": np.radians(a.yaw_deg), **({"rgba": a.color} if a.color else {})})
+         bar_width=a.bar_width, bar_on=tuple(a.bar_on.split(",")), shirt_kw=shirt_kw)

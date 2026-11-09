@@ -3,11 +3,14 @@
     ros2 launch stretch_fold fold_sim.launch.py [use_mujoco_viewer:=true] [use_rviz:=false]
         [shirt_args:="--yaw 10 --dx 0.02 --table-friction 1.2"] [fold_node:=true] [tag:=latest] [max_steps:=7]
         [traj:=flat|gfold] [height_ratio:=1.0] [grasp_check:=gripper_pos|none]
+        [record_bag:=false] [record_camera:=false] [notes:="..."]
+        [shirt_args:="--from-run <recorded run dir>"]   # same shirt layout as a recorded run
 
 The fold node is the same executable as on the real robot (fold_robot.launch.py).
 """
 
 import os
+import shutil
 
 from ament_index_python import get_package_share_path
 from launch import LaunchDescription
@@ -20,6 +23,7 @@ from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 
 from stretch_fold import repo_root
+from stretch_fold.recording import bag_process
 
 
 def _setup(context):
@@ -51,11 +55,17 @@ def _setup(context):
         fold = Node(package="stretch_fold", executable="fold_node", output="screen", emulate_tty=True,
                     parameters=[{"out_dir": out, "max_steps": int(lc("max_steps")),
                                  "use_fixer": lc("use_fixer") == "true", "traj": lc("traj"),
-                                 "height_ratio": float(lc("height_ratio")), "grasp_check": lc("grasp_check")}])
+                                 "height_ratio": float(lc("height_ratio")), "grasp_check": lc("grasp_check"),
+                                 "record": True, "meta_shirt": "sim", "meta_surface": "sim", "meta_operator": "",
+                                 "meta_notes": lc("notes") + (" " if lc("notes") else "") + f"shirt_args={lc('shirt_args')!r}"}])
         actions.append(TimerAction(period=5.0, actions=[fold]))
         # One run per launch: when the fold node finishes, take the sim down too (a second
         # sim driver on the same graph would answer the same action server).
         actions.append(RegisterEventHandler(OnProcessExit(target_action=fold, on_exit=[Shutdown(reason="fold finished")])))
+    if lc("record_bag") == "true":
+        # Sim runs reuse sim/out/ros/<tag>; rosbag2 refuses an existing output directory.
+        shutil.rmtree(os.path.join(out, "bag"), ignore_errors=True)
+        actions.append(bag_process(out, camera=lc("record_camera") == "true"))
     return actions
 
 
@@ -71,5 +81,9 @@ def generate_launch_description():
         DeclareLaunchArgument("traj", default_value="flat", choices=["flat", "gfold"], description="carry path"),
         DeclareLaunchArgument("height_ratio", default_value="1.0", description="g-fold peak height / grasp distance from the fold line"),
         DeclareLaunchArgument("grasp_check", default_value="gripper_pos", choices=["gripper_pos", "none"]),
+        DeclareLaunchArgument("record_bag", default_value="false", choices=["true", "false"],
+                              description="rosbag2 of joint states, odom, TF, driver status into <out>/bag"),
+        DeclareLaunchArgument("record_camera", default_value="false", choices=["true", "false"]),
+        DeclareLaunchArgument("notes", default_value="", description="free text stored in run.json"),
         OpaqueFunction(function=_setup),
     ])

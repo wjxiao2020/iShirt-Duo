@@ -52,7 +52,8 @@ from tf2_ros import Buffer, TransformListener
 from trajectory_msgs.msg import JointTrajectoryPoint
 
 from stretch_fold import geometry as G
-from stretch_fold import use_fold_lib
+from stretch_fold import runlog as RL
+from stretch_fold import repo_root, use_fold_lib
 
 use_fold_lib()
 from fold import perception as P  # noqa: E402  (shared classical perception library)
@@ -102,6 +103,7 @@ class StretchIO:
         self.off = None
         self._img: Image | None = None
         self._info: CameraInfo | None = None
+        self.ev = lambda kind, **d: None  # set by FoldTask to its run log
         node.create_subscription(JointState, p("joint_states_topic").value, self._on_js, 10, callback_group=cbg)
         node.create_subscription(Odometry, p("odom_topic").value, self._on_odom, 10, callback_group=cbg)
         node.create_subscription(Image, p("image_topic").value, self._on_img, qos_profile_sensor_data, callback_group=cbg)
@@ -156,7 +158,10 @@ class StretchIO:
         gh = self._wait(self.fjt.send_goal_async(goal), 60.0)
         if not gh.accepted:
             raise MotionError(f"goal rejected: {joints}")
+        t_send = time.time()
         res = self._wait(gh.get_result_async(), 300.0)
+        self.ev("cmd", joints=joints, duration=sec, status=int(res.status), error_code=int(res.result.error_code),
+                dt=round(time.time() - t_send, 2))
         if res.status != GoalStatus.STATUS_SUCCEEDED or res.result.error_code != 0:
             raise MotionError(f"goal ended status={res.status} error_code={res.result.error_code} "
                               f"'{res.result.error_string}' for {list(joints)}")
@@ -428,7 +433,15 @@ class FoldTask:
         self.grasp_held_margin = p("grasp_held_margin")
         self.grip_empty = None
         self.traj, self.height_ratio, self.carry_waypoints = p("traj"), p("height_ratio"), p("carry_waypoints")
+        # Run recording (runlog.py): run.json, events.jsonl, captures/ in out_dir.
+        self.rl = RL.RunLog(self.out) if (self.out and p("record")) else None
+        if self.rl:
+            io.ev = self.ev
         self.t0 = time.time()
+
+    def ev(self, kind, **data):
+        if self.rl:
+            self.rl.event(kind, **data)
 
     # ---- grasp check
     def calibrate_gripper(self):
@@ -438,37 +451,41 @@ class FoldTask:
         self.io.gripper(True)
         self.grip_empty = self.io.gripper_pos()
         self.io.gripper(False)
+        self.ev("gripper_calibration", empty=self.grip_empty, margin=self.grasp_held_margin)
         self.log.info(f"gripper empty-close position {self.grip_empty:.3f} "
                       f"(held if > {self.grip_empty + self.grasp_held_margin:.3f})")
         return True
 
-    def holding(self):
+    def holding(self, label=""):
         """True/False from the finger position, None if the check is off or uncalibrated."""
         if self.grasp_check != "gripper_pos" or self.grip_empty is None:
             return None
         q = self.io.gripper_pos()
         held = q > self.grip_empty + self.grasp_held_margin
+        self.ev("grasp_check", step=label, finger=q, empty=self.grip_empty, margin=self.grasp_held_margin, held=held)
         self.log.info(f"grasp check: finger {q:.3f} vs empty {self.grip_empty:.3f} -> {'HELD' if held else 'EMPTY'}")
         return held
 
     # ---- perception
-    def observe(self):
+    def observe(self, purpose="verify"):
         bev = None
         self.n_obs = getattr(self, "n_obs", 0) + 1
         for i, look in enumerate(self.looks):
             rgb, K, R, t = self.io.head_look(*look)
-            if self.out:
-                import cv2
-                cv2.imwrite(str(self.out / f"look{self.n_obs:02d}_{i}.png"), cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR))
+            if self.rl:
+                self.rl.capture(rgb, K, R, t, obs=self.n_obs, look=i, look_cmd=list(look), purpose=purpose,
+                                base=self.io.base_xy_yaw(), table_z=self.table_z, segment="saturation")
             b, _ = G.birdseye(P.segment(rgb), K, R, t, self.table_z, *self.grid)
             bev = b if bev is None else (bev | b)
         self.io.work_pose()
         return bev
 
     def perceive(self):
-        bev = self.observe()
+        bev = self.observe(purpose="perceive")
         det, contour = P.landmarks_from_mask(bev)
         self.landmarks = P.as_plan_landmarks({k: v for k, v in det.items() if not k.startswith("_")})
+        self.ev("perceive", obs=self.n_obs, landmarks=self.landmarks, mask_cells=int(bev.sum()),
+                angle_deg=det.get("_angle_deg"), template_iou=det.get("_template_iou"))
         self.bev0 = self.last_obs = bev
         self.flat_pts = G.mask_points(bev, *self.grid)
         self.log.info("landmarks: " + ", ".join(f"{k}=({v[0]:.3f},{v[1]:.3f})" for k, v in self.landmarks.items()))
@@ -480,6 +497,8 @@ class FoldTask:
     def plan(self):
         self.steps, self.folds = G.plan_from_landmarks(self.landmarks)
         self.steps = self.steps[: self.max_steps]
+        self.ev("plan", steps=[{"label": s["label"], "grasp": s["grasp"], "fold": s["fold"]} for s in self.steps],
+                folds=[[a, b, f] for a, b, f in self.folds])
         self._save()
         return True
 
@@ -519,10 +538,13 @@ class FoldTask:
         self.log.info(f"{label}: grasp {np.round(grasp_xy, 3)} ({n_grasp} layers) -> {np.round(target_xy, 3)} "
                       f"({dist*100:.0f} cm, stack {n_goal}), place z {place_z - self.table_z:.3f}")
         io = self.io
+        self.ev("pick_place", step=label, step_kind=kind, grasp=grasp_xy, target=target_xy, goal=goal, n_grasp=n_grasp,
+                n_goal=n_goal, z_grasp=z_grasp, place_z=place_z, traj=self.traj, low=low)
         io.hold_heading()
         io.move_to(np.r_[grasp_xy, hover], tol=0.003)
         io.lower_to(z_grasp)
         gc, b = io.grasp_point(), io.base_xy_yaw()
+        self.ev("at_grasp", step=label, planned=np.r_[grasp_xy, z_grasp], measured=gc, base=b)
         self.log.info(f"{label}: at grasp, error {100*np.linalg.norm(gc[:2]-grasp_xy):.1f} cm xy / {100*(gc[2]-z_grasp):+.1f} cm z; "
                       f"base ({b[0]:.3f},{b[1]:.3f},{b[2]:.3f})")
         io.gripper(True)
@@ -531,8 +553,9 @@ class FoldTask:
         try:
             if self.grasp_check != "none":
                 io.lower_to(z_grasp + self.grasp_check_lift)  # small straight lift, then check
-                if self.holding() is False:
+                if self.holding(label) is False:
                     self.grasp_failures.append({"step": label, "post_lift": True})
+                    self.ev("grasp_failure", step=label, reason="empty_after_lift")
                     self.log.error(f"GRASP FAILURE {label}: nothing in the gripper after lifting "
                                    f"{100*self.grasp_check_lift:.0f} cm -> re-perceive and retry")
                     raise GraspMiss("empty gripper after lift")
@@ -558,6 +581,11 @@ class FoldTask:
             io.lower_to(place_z)
         finally:
             io.gripper(False)  # always let go, even on a motion error
+            try:  # never let logging hide the motion error that got us here
+                gp = io.grasp_point()
+                self.ev("release", step=label, at=gp, goal_err_cm=round(100 * float(np.linalg.norm(gp[:2] - goal)), 2))
+            except Exception as e:  # noqa: BLE001
+                self.ev("release", step=label, error=str(e))
         io.lower_to(hover)
         return True
 
@@ -584,7 +612,8 @@ class FoldTask:
         grasp = np.asarray(st["grasp"], float)
         if attempt > 1:
             self.log.warn(f"{st['label']}: retry {attempt - 1}: re-perceiving")
-            self.last_obs = self.observe()
+            self.ev("retry", step=st["label"], attempt=attempt)
+            self.last_obs = self.observe(purpose="retry")
         # Did the previous attempt at this step close on nothing (post-lift check)?
         post_lift_miss = attempt > 1 and any(f.get("step") == st["label"] and f.get("post_lift")
                                              for f in self.grasp_failures)
@@ -607,6 +636,7 @@ class FoldTask:
                     self.log.error(f"GRASP FAILURE {st['label']}: planned grasp {np.round(grasp, 3)} is {100*d:.1f} cm "
                                    "from the observed cloth -> re-perceive and retry once")
                     self.grasp_failures.append({"step": st["label"], "dist_cm": round(100 * d, 1)})
+                    self.ev("grasp_failure", step=st["label"], reason="off_cloth", dist_cm=round(100 * d, 1), planned=grasp)
                     raise GraspMiss(f"grasp {100*d:.1f} cm from cloth")
                 snapped = self._snap(self.last_obs, grasp)
                 self.log.warn(f"{st['label']}: grasp snapped {100*np.linalg.norm(snapped - grasp):.1f} cm onto observed cloth")
@@ -614,6 +644,8 @@ class FoldTask:
                     self.grasp_failures[-1]["snapped_cm"] = round(100 * float(np.linalg.norm(snapped - grasp)), 1)
                 grasp = snapped
         tgt = G.target_for(grasp, fold)
+        self.ev("grasp_choice", step=st["label"], attempt=attempt, planned=st["grasp"], chosen=grasp, target=tgt,
+                low=post_lift_miss)
         if post_lift_miss:
             self.log.warn(f"{st['label']}: retrying at single-layer height")
         self.pick_place(grasp, tgt, st["label"], low=post_lift_miss)
@@ -628,7 +660,7 @@ class FoldTask:
         completes = all(s["fold"] != st["fold"] for s in self.steps[k + 1:])
         if not (final or k in self.inspect_steps or self.observe_every_step):
             return True
-        obs = self.last_obs = self.observe()
+        obs = self.last_obs = self.observe(purpose="final" if final else "verify")
         if not completes:
             return True
         done = [self.folds[i] for i in self.folds_done]
@@ -639,6 +671,7 @@ class FoldTask:
         score = G.iou(obs, ideal)
         row = {"step": st["label"], "observed_iou_vs_ideal": round(score, 3), "t": round(time.time() - self.t0, 1)}
         self.log.info(f"VERIFY {st['label']}: observed IoU vs ideal {score:.3f}")
+        self.ev("verify", step=st["label"], obs=self.n_obs, observed_iou=score, final=final)
         if self.use_fixer and self.fixer_lib is not None:
             try:
                 fix = self.fixer_lib.plan_fix(obs, ideal, [self.folds[st["fold"]]])
@@ -682,9 +715,9 @@ class Job(py_trees.behaviour.Behaviour):
     """Runs a blocking behaviour in a worker thread; RUNNING until it returns.
     True/None -> SUCCESS, False or an exception -> FAILURE (logged)."""
 
-    def __init__(self, name, fn, logger):
+    def __init__(self, name, fn, logger, ev=lambda kind, **d: None):
         super().__init__(name)
-        self.fn, self.logger_ = fn, logger
+        self.fn, self.logger_, self.ev = fn, logger, ev
         self._result = None
         self._thread = None
 
@@ -694,12 +727,16 @@ class Job(py_trees.behaviour.Behaviour):
         self._thread.start()
 
     def _run(self):
+        self.ev("bt", node=self.name, phase="start")
+        err = None
         try:
             ok = self.fn()
             self._result = py_trees.common.Status.FAILURE if ok is False else py_trees.common.Status.SUCCESS
         except Exception as e:  # noqa: BLE001
-            self.logger_.error(f"[{self.name}] {type(e).__name__}: {e}\n{traceback.format_exc(limit=3)}")
+            err = f"{type(e).__name__}: {e}"
+            self.logger_.error(f"[{self.name}] {err}\n{traceback.format_exc(limit=3)}")
             self._result = py_trees.common.Status.FAILURE
+        self.ev("bt", node=self.name, phase="end", result=self._result.name, error=err)
 
     def update(self):
         return self._result or py_trees.common.Status.RUNNING
@@ -707,7 +744,7 @@ class Job(py_trees.behaviour.Behaviour):
 
 def build_tree(task: FoldTask, io: StretchIO, logger):
     S, R = py_trees.composites.Sequence, py_trees.decorators.Retry
-    J = lambda name, fn: Job(name, fn, logger)
+    J = lambda name, fn: Job(name, fn, logger, task.ev)
 
     folds_seq = S("Folds", memory=True, children=[])
 
@@ -735,7 +772,8 @@ def build_tree(task: FoldTask, io: StretchIO, logger):
         J("Plan", task.plan),
         Expand("ExpandPlan"),
         folds_seq,
-        J("FinalInspect", final),
+        # One retry: a single dropped driver command should not fail a fold that already succeeded.
+        R("RetryFinalInspect", J("FinalInspect", final), num_failures=2),
     ])
     return root
 
@@ -776,12 +814,23 @@ class FoldNode(Node):
         dp("abort_below_iou", 0.0)
         dp("max_steps", 7)
         dp("out_dir", "")
+        # Run recording (see runlog.py). meta_* describe the physical setup for the run record.
+        dp("record", True)
+        dp("meta_shirt", "")
+        dp("meta_surface", "")
+        dp("meta_operator", "")
+        dp("meta_notes", "")
         if self.get_parameter("out_dir").value:
             pathlib.Path(self.get_parameter("out_dir").value).mkdir(parents=True, exist_ok=True)
         self.io = StretchIO(self)
         self.task = FoldTask(self, self.io)
         self.tree = py_trees_ros.trees.BehaviourTree(build_tree(self.task, self.io, self.get_logger()))
         self.done = None
+        if self.task.rl:
+            params = {n: self.get_parameter(n).value for n in sorted(self._parameters)}
+            meta = {k[5:]: v for k, v in params.items() if k.startswith("meta_")}
+            self.task.rl.start(params=params, meta=meta, repo_root=repo_root())
+            self.get_logger().info(f"recording run to {self.task.rl.dir}")
 
     def start(self):
         self.tree.setup(node=self, timeout=15.0)
@@ -795,6 +844,14 @@ class FoldNode(Node):
             self.get_logger().info(f"FOLD {st.name}  ({time.time() - self.task.t0:.0f} s)\n"
                                    + py_trees.display.unicode_tree(tree.root, show_status=True))
             self.task._save()
+            if self.task.rl:
+                tk = self.task
+                self.task.rl.finish({"status": st.name, "steps_planned": len(tk.steps),
+                                     "pick_places": len(tk.executed), "folds_done": len(tk.folds_done),
+                                     "grasp_failures": tk.grasp_failures,
+                                     "observed_iou_last": tk.log_rows[-1]["observed_iou_vs_ideal"] if tk.log_rows else None,
+                                     "gripper_empty": tk.grip_empty})
+                self.task.rl.close()
 
 
 def main():
