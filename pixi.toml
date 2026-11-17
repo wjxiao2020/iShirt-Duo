@@ -71,6 +71,11 @@ scripts = ["activate.sh"]
 stage1 = { cmd = "python sim/stage1_rigid.py" }
 stage2 = { cmd = "python sim/stage2_cloth_point.py" }
 stage3 = { cmd = "python sim/stage3_shirt_fold.py" }
+# Emulated fingertip pinch of a flat towel (sim/towel_pinch.md)
+pinch = { cmd = "python sim/stage2_towel_pinch.py --where corner --grip 5 --shake 0.08 --video" }
+pinch-sweep = { cmd = "python sim/stage2_towel_pinch.py --sweep" }
+edge-fold = { cmd = "python sim/stage2_towel_edge_fold.py --jaw 0.24 --overshoot -0.01 --video" }
+edge-fold-sweep = { cmd = "python sim/stage2_towel_edge_fold.py --sweep --overshoot -0.01 --reps 6" }
 # Live MuJoCo viewer (macOS needs mjpython for the viewer window)
 view1 = { cmd = "mjpython sim/stage1_rigid.py", env = { FOLD_VIEW = "1" } }
 view2 = { cmd = "mjpython sim/stage2_cloth_point.py", env = { FOLD_VIEW = "1" } }
