@@ -1,0 +1,1 @@
+{"strategy": "b", "size": 0.3, "n": 21, "t_settle": 0.6, "t_hold": 2.0, "pad_solimp": "0.99 0.9999 0.001", "wrist_kp": 600, "press_force": 100, "press_depth": 0.05, "close_rise": 0.05}
