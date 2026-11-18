@@ -25,7 +25,7 @@ from .scene import TABLE_DEPTH, TABLE_HALF_X, TABLE_NEAR_Y, TABLE_Z
 
 GRID_RES = 0.003  # m per bird's-eye pixel
 GRID_X = (-0.8, 0.8)
-GRID_Y = (-0.9, 0.0)
+GRID_Y = (-1.2, 0.0)  # arm side; 1.2 m so a cloth placed too far shows its true size (then fails the reach check)
 
 
 def render(m, d, cam_name, h=360, w=640):
