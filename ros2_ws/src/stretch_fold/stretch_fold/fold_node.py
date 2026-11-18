@@ -579,6 +579,7 @@ class FoldTask:
         self.towel_size, self.towel_size_tol = p("towel_size"), p("towel_size_tol")
         self.shirt_angle = None if p("shirt_angle_deg") < -360 else p("shirt_angle_deg")
         self.shirt_min_iou = p("shirt_min_iou")
+        self.skip_unreachable = p("skip_unreachable")
         self.align_base = p("align_base")
         self.aim_looks, self.look_target = p("aim_looks"), tuple(p("look_target"))
         self.look_bx, self.look_bx_low, self.low_z = p("look_base_x"), p("look_base_x_low"), p("low_surface_z")
@@ -1151,6 +1152,19 @@ def build_tree(task: FoldTask, io: StretchIO, logger):
 
         def update(self):
             if not folds_seq.children:
+                if task.skip_unreachable and task.steps:
+                    # Partial fold: drop the steps whose grasp or place point the arm cannot reach
+                    # from here (check_reach logs which point), and run the rest.
+                    keep = [st for k, st in enumerate(task.steps) if task.check_reach(k)]
+                    skipped = [st["label"] for st in task.steps if st not in keep]
+                    if skipped:
+                        logger.warning(f"skip_unreachable: skipping {len(skipped)} of {len(task.steps)} steps: "
+                                       + "; ".join(skipped))
+                        task.ev("steps_skipped", skipped=skipped, kept=[st["label"] for st in keep])
+                    if not keep:
+                        logger.error("skip_unreachable: no planned step is within reach")
+                        return py_trees.common.Status.FAILURE
+                    task.steps = keep
                 for k, st in enumerate(task.steps):
                     folds_seq.add_child(S(st["label"], memory=True, children=[
                         J("CheckReach", lambda k=k: task.check_reach(k)),
@@ -1236,6 +1250,7 @@ class FoldNode(Node):
         dp("align_turn_clearance", 0.25)  # need at least this gap to turn 90 deg without hitting the table
         dp("shirt_angle_deg", 0.0)  # known lay-out: 0 = hem toward the robot; < -360 = search all orientations
         dp("shirt_min_iou", 0.6)  # reject landmark sets whose template fit is worse
+        dp("skip_unreachable", False)  # drop planned steps outside the arm's reach instead of failing
         dp("towel_size", 0.0)  # m, side of a square towel; > 0: reject detections whose sides are off by > tol
         dp("towel_size_tol", 0.35)
         dp("cloth", "shirt")  # "shirt" | "towel" (square towel folded into quarters)
