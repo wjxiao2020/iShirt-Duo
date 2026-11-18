@@ -46,6 +46,9 @@ git -C ament_ws/src/stretch_ros2 apply ../../../patches/stretch_ros2-rviz-drop-c
 ```bash
 pixi install          # ROS 2 Humble, MuJoCo, OpenCV, ... (a few GB, takes a while)
 pixi run ament-build  # builds stretch_ros2
+# Robot model files for our Stretch (SE3 + DW3 wrist + SG3 gripper), then rebuild to install them
+pixi run stretch_urdf_ros_update.py --model SE3 --tool eoa_wrist_dw3_tool_sg3 -y
+pixi run ament-build
 pixi run ros-build    # builds our stretch_fold package
 pixi run test         # unit tests; a few seconds, checks the setup works
 ```
@@ -126,6 +129,9 @@ source ament_ws/install/setup.bash
 
 - **`pixi install` fails on a missing path:** `stretch_mujoco/` hasn't been cloned (step 2).
 - **`package 'stretch_description' not found`:** run `pixi run ament-build`.
+- **`No such file or directory: ...stretch_description_SE3_eoa_wrist_dw3_tool_sg3.xacro`:** the robot
+  model files are missing; run the `stretch_urdf_ros_update.py` line and `ament-build` from step 3.
+- **`AssertionError: numpy version must be either 1.23...`:** the robocasa patch from step 2 isn't applied.
 - **VS Code can't resolve imports** (`launch`, `rclpy`, ...): it's using another Python. Select
   `.pixi/envs/default/bin/python` (see step 3). For `fold` and `stretch_fold`, also add
   `"python.analysis.extraPaths": ["sim", "ros2_ws/src/stretch_fold"]` to `.vscode/settings.json`.
