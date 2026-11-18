@@ -87,14 +87,43 @@ source install/setup.bash   # do this in every terminal below
 stretch_robot_home.py       # once after power-on
 ```
 
-Park the robot with its base under the table edge, arm side facing the table. Lay the shirt
-flat in front of it with the hem toward the robot. Then use three terminals:
+**New user account on the robot?** Run Hello Robot's `stretch_install/stretch_new_user_install.sh`
+first. If its workspace step stops at `rosdep install` with "Cannot locate rosdep definition for
+[python-transforms3d-pip]" (the key was removed upstream), the rest of that script never ran: build
+`~/ament_ws` yourself (`colcon build --symlink-install --packages-up-to stretch_core stretch_description
+stretch_calibration stretch_simulation realsense2_camera`), run `stretch_urdf_ros_update.py -y`,
+`ros2 run stretch_calibration update_uncalibrated_urdf` and `update_with_most_recent_calibration`,
+`pip3 install --user pyquaternion`, and add `source ~/ament_ws/install/setup.bash` to `~/.bashrc`.
+`stretch_system_check.py` should then pass Actuators and Battery.
+
+Park the robot side-on to the table: base parallel to the table edge and as close as it goes,
+arm side facing the table (the wheels drive *along* the edge). Keep ~0.7 m of floor clear on both
+sides along the edge: the base drives ±0.62 m to look at the cloth from two angles. Lay the shirt
+flat in front of the arm with the hem toward the robot. Then use three terminals:
 
 ```bash
-ros2 launch stretch_core stretch_driver.launch.py mode:=position   # 1: robot driver
+ros2 launch stretch_core stretch_driver.launch.py mode:=position broadcast_odom_tf:=True   # 1: robot driver
 ros2 launch stretch_core d435i_high_resolution.launch.py           # 2: head camera
 ros2 launch stretch_fold fold_robot.launch.py shirt:="red tee S" operator:=<name>   # 3: fold
 ```
+
+`broadcast_odom_tf:=True` is required: the fold node plans in the `odom` frame, which starts where
+the driver was launched, so restart the driver after re-parking. Quit any gamepad/teleop program
+first; only one process can drive the robot.
+
+**Towel:** `cloth:=towel` folds a square towel into quarters (left half over, then far half
+toward the robot). Center it in front of the arm, within ~50 cm reach.
+
+**Table and cloth:** the default `segment:=table_depth` keeps only pixels the depth camera puts
+on the table top, then marks those whose colour differs from the bare table, so pale cloth
+(grey, beige, lavender) works and the floor around a small table is ignored. It needs an
+**opaque, matte** table top: on glass the depth camera sees the floor through the table, so
+cover it with a cloth, mat or cardboard, ideally darker than the towel. Each camera look saves
+`segment_obs*_look*.jpg` to the run directory (blue: table, yellow: colour sample, red: cloth).
+
+**Before folding**, `AlignToTable` squares the base to the table edge (> 1.5° off) and, if the
+edge is more than 15 cm away and there is room to turn, turns, drives in to 6 cm and turns back.
+Disable with `align_base:=false`.
 
 Each run is recorded to `~/stretch_fold_runs/<timestamp>/`. Afterwards, label it, then copy it
 to your laptop to review offline:

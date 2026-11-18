@@ -48,6 +48,71 @@ def segment(img):
     return mask.astype(bool)
 
 
+def pixel_heights(depth, K, R, t):
+    """Per-pixel height (planning-frame z, m) from a depth image aligned to the colour image.
+    depth: metres (0/nan = no reading). R, t: optical frame -> planning frame. nan where no depth."""
+    h, w = depth.shape
+    v, u = np.mgrid[0:h, 0:w]
+    z = np.where(np.isfinite(depth) & (depth > 0.05), depth, np.nan)
+    pc = np.stack([(u - K[0, 2]) / K[0, 0] * z, (v - K[1, 2]) / K[1, 1] * z, z], -1)
+    return pc @ np.asarray(R, float)[2] + float(t[2])
+
+
+def segment_table_depth(rgb, depth, K, R, t, table_z, band=(-0.015, 0.05), ring_px=25, min_dist=5.0,
+                        light_w=1.0, debug=None):
+    """Cloth on a table of unknown size, for pale cloth (grey/beige) where saturation fails.
+
+    1. Depth gate: keep pixels within `band` of the table top. The floor behind a small table,
+       chairs and walls are rejected however they are coloured.
+    2. The table is the largest such region (holes closed: cloth with missing depth stays in).
+    3. Table colour = median CIELAB over a ring along that region's border (bare table: the
+       cloth sits inside it). Cloth = on-table pixels far from that colour; lightness counts,
+       so grey/beige on a white table separates. Same colour as the table cannot -> use a mat.
+    debug: dict to fill with intermediate masks/values for logging.
+    """
+    hgt = pixel_heights(depth, K, R, t)
+    with np.errstate(invalid="ignore"):
+        on = (hgt > table_z + band[0]) & (hgt < table_z + band[1])
+    on8 = cv2.morphologyEx(on.astype(np.uint8), cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
+    n, lab_cc, stats, _ = cv2.connectedComponentsWithStats(on8, 8)
+    if n < 2:
+        raise RuntimeError("no table surface in the depth image")
+    table = (lab_cc == 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))).astype(np.uint8)
+    table = cv2.morphologyEx(table, cv2.MORPH_CLOSE, np.ones((15, 15), np.uint8))
+    inner = cv2.erode(table, np.ones((2 * ring_px + 1, 2 * ring_px + 1), np.uint8))
+    ring = table.astype(bool) & ~inner.astype(bool) & on
+    if ring.sum() < 500:
+        raise RuntimeError("table region too small to sample its colour")
+    lab = _lab(rgb)
+    ref = np.median(lab[ring], axis=0)
+    dist = np.sqrt((light_w * (lab[..., 0] - ref[0])) ** 2 + (lab[..., 1] - ref[1]) ** 2 + (lab[..., 2] - ref[2]) ** 2)
+    # Threshold: Otsu's split of the colour distances over the table (towel vs bare table),
+    # never below min_dist (sensor noise / lighting gradients) unless the ring itself is quiet.
+    dr = dist[ring]
+    noise = float(np.median(dr) + 6 * np.median(np.abs(dr - np.median(dr))))
+    dt = np.clip(dist[table.astype(bool)], 0, 63.75)
+    otsu, _ = cv2.threshold((dt * 4).astype(np.uint8)[:, None], 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    thr = max(min(min_dist, noise), float(otsu) / 4)
+    mask = (table.astype(bool) & (dist > thr)).astype(np.uint8)
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
+    if debug is not None:
+        debug.update(table=table.astype(bool), ring=ring, table_lab=ref.tolist(), thr=thr,
+                     table_px=int(table.sum()), cloth_px=int(mask.sum()))
+    return mask.astype(bool)
+
+
+def draw_segmentation(rgb, mask, debug):
+    """Colour image with the table region (blue tint), colour-sample ring (yellow) and cloth (red)."""
+    img = rgb.copy()
+    tb, rg = debug.get("table"), debug.get("ring")
+    if tb is not None:
+        img[tb] = (0.7 * img[tb] + 0.3 * np.array([60, 120, 255])).astype(np.uint8)
+    if rg is not None:
+        img[rg] = (255, 220, 0)
+    img[mask] = (0.4 * img[mask] + 0.6 * np.array([255, 30, 30])).astype(np.uint8)
+    return img
+
+
 def _project(K, z=TABLE_Z):
     """Table-plane grid -> pixel coordinates in camera K (pinhole, MuJoCo/OpenGL axes)."""
     xs = np.arange(GRID_X[0], GRID_X[1], GRID_RES)
@@ -230,7 +295,8 @@ def _landmarks_canonical(c, pts):
     # Convexity defects: deepest ones are the armpits (left/right) and the collar (far side).
     hull = cv2.convexHull(c, returnPoints=False)
     defects = cv2.convexityDefects(c, hull)
-    cand = [] if defects is None else sorted(defects[:, 0, :], key=lambda r: -r[3])[:6]
+    # OpenCV 4 returns defects as (N, 1, 4), OpenCV 5 as (N, 4); reshape handles both.
+    cand = [] if defects is None else sorted(defects.reshape(-1, 4), key=lambda r: -r[3])[:6]
     dpts = [(pts[f], r[3] / 256.0 * GRID_RES) for r in cand for f in [r[2]]]
     # Collar: central defect on the far side (most negative y = farthest from the robot).
     collar = min((p for p, depth in dpts if abs(p[0] - cx) < 0.08), key=lambda p: p[1], default=None)
@@ -259,6 +325,31 @@ def _landmarks_canonical(c, pts):
     if collar is not None:
         out["collar_center"] = collar
     return out
+
+
+def towel_corners_from_mask(bev):
+    """Square/rectangular towel: the minimum-area rectangle around the largest blob.
+
+    Returns ({near_left, near_right, far_left, far_right: world xy, _angle_deg, _area_m2}, contour).
+    "near" = robot side (larger y), "left" = smaller x.
+    """
+    m8 = bev.astype(np.uint8) * 255
+    m8 = cv2.morphologyEx(m8, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
+    cnts, _ = cv2.findContours(m8, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    cnts = [c for c in cnts if cv2.contourArea(c) * GRID_RES ** 2 > 0.01]  # > 100 cm^2
+    if not cnts:
+        raise RuntimeError("no towel found")
+    c = max(cnts, key=cv2.contourArea)
+    pts_w = grid_to_xy(c.reshape(-1, 2))
+    (cx, cy), (w, h), ang = cv2.minAreaRect(pts_w.astype(np.float32))
+    box = cv2.boxPoints(((cx, cy), (w, h), ang)).astype(float)
+    near = box[np.argsort(-box[:, 1])[:2]]
+    far = box[np.argsort(-box[:, 1])[2:]]
+    near, far = near[np.argsort(near[:, 0])], far[np.argsort(far[:, 0])]
+    det = {"near_left": near[0], "near_right": near[1], "far_left": far[0], "far_right": far[1],
+           "_angle_deg": float(ang), "_area_m2": float(cv2.contourArea(c) * GRID_RES ** 2),
+           "_fill": float(cv2.contourArea(c) * GRID_RES ** 2 / max(w * h, 1e-9))}
+    return det, c
 
 
 def as_plan_landmarks(det):

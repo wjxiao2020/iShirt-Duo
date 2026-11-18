@@ -32,6 +32,9 @@ ARGS = {
     "table_z": "0.74",  # only used with table_source:=param
     "layer_thickness": "0.002",  # real t-shirt layer
     "max_steps": "7",
+    "align_base": "true",  # square up to the table edge / close the gap before folding
+    "cloth": "shirt",  # "shirt" | "towel" (square towel, folded into quarters)
+    "segment": "table_depth",  # depth-gated colour-vs-table (pale cloth, small tables) | "saturation"
     "use_fixer": "false",
     "traj": "flat",
     "height_ratio": "1.0",
@@ -55,7 +58,7 @@ def _setup(context):
     params = {
         "table_source": lc("table_source"), "table_z": float(lc("table_z")),
         "layer_thickness": float(lc("layer_thickness")),
-        "max_steps": int(lc("max_steps")), "use_fixer": lc("use_fixer") == "true", "traj": lc("traj"),
+        "max_steps": int(lc("max_steps")), "cloth": lc("cloth"), "segment": lc("segment"), "align_base": lc("align_base") == "true", "use_fixer": lc("use_fixer") == "true", "traj": lc("traj"),
         "height_ratio": float(lc("height_ratio")), "grasp_check": lc("grasp_check"),
         "grasp_held_margin": float(lc("grasp_held_margin")), "out_dir": str(out), "record": True,
         "meta_shirt": lc("shirt"), "meta_surface": lc("surface"), "meta_operator": lc("operator"),

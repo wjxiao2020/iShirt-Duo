@@ -95,6 +95,34 @@ def plan_from_landmarks(L):
     return steps, folds
 
 
+def plan_towel(L, inset=0.015):
+    """Square towel folded into quarters with one arm: left half over right, then far half
+    toward the robot. L: near_left, near_right, far_left, far_right (near = robot side).
+
+    Same (steps, folds) format as plan_from_landmarks. Both fold lines are mid-lines of the
+    towel, so the second one still bisects the doubled right half after the first fold.
+    """
+    L = {k: np.asarray(v, float) for k, v in L.items()}
+    nl, nr, fl, fr = L["near_left"], L["near_right"], L["far_left"], L["far_right"]
+    c = 0.25 * (nl + nr + fl + fr)
+    toward = lambda p, q: p + inset * (q - p) / max(np.linalg.norm(q - p), 1e-9)
+    near_mid, far_mid = 0.5 * (nl + nr), 0.5 * (fl + fr)
+    left_mid, right_mid = 0.5 * (nl + fl), 0.5 * (nr + fr)
+    folds = [
+        (near_mid, far_mid, left_mid),   # vertical mid-line; the left half is the flap
+        (left_mid, right_mid, far_mid),  # horizontal mid-line; the far half is the flap
+    ]
+    # After fold 0 the cloth is the right half, doubled: its far edge runs far_mid -> far_right.
+    far_right_q = 0.5 * (far_mid + right_mid)  # centre of the far-right quarter
+    steps = [
+        {"label": "1/4 Left half over: near-left corner", "grasp": toward(nl, c), "fold": 0},
+        {"label": "2/4 Left half over: far-left corner", "grasp": toward(fl, c), "fold": 0},
+        {"label": "3/4 Far half down: far-right corner", "grasp": toward(fr, far_right_q), "fold": 1},
+        {"label": "4/4 Far half down: far crease end", "grasp": toward(far_mid, far_right_q), "fold": 1},
+    ]
+    return steps, folds
+
+
 def target_for(grasp_xy, fold):
     a, b, _ = fold
     return reflect(np.asarray(grasp_xy)[None], a, b, grasp_xy)[0]
