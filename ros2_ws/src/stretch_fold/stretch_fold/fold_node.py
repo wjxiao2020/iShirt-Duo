@@ -552,6 +552,7 @@ class FoldTask:
         self.max_steps = p("max_steps")
         self.cloth = p("cloth")
         self.segment = p("segment")
+        self.towel_size, self.towel_size_tol = p("towel_size"), p("towel_size_tol")
         self.align_base = p("align_base")
         self.aim_looks, self.look_target = p("aim_looks"), tuple(p("look_target"))
         self.look_bx, self.look_bx_low, self.low_z = p("look_base_x"), p("look_base_x_low"), p("low_surface_z")
@@ -728,10 +729,15 @@ class FoldTask:
         return held
 
     # ---- perception
-    def observe(self, purpose="verify"):
+    def nearest_look(self):
+        """The look whose base_x is closest to where the base is now (no long drive)."""
+        bx = self.io.base_xy_yaw()[0]
+        return [min(self.looks, key=lambda lk: abs(lk[0] - bx))]
+
+    def observe(self, purpose="verify", looks=None):
         bev = None
         self.n_obs = getattr(self, "n_obs", 0) + 1
-        for i, look in enumerate(self.looks):
+        for i, look in enumerate(looks or self.looks):
             rgb, K, R, t = self.io.head_look(*look)
             if self.rl:
                 self.rl.capture(rgb, K, R, t, obs=self.n_obs, look=i, look_cmd=list(look), purpose=purpose,
@@ -787,8 +793,22 @@ class FoldTask:
         if self.cloth == "towel":
             det, contour = P.towel_corners_from_mask(bev)
             self.landmarks = {k: v for k, v in det.items() if not k.startswith("_")}
-            self.log.info(f"towel: {det['_area_m2'] * 1e4:.0f} cm^2, rectangle fill {det['_fill']:.2f}, "
-                          f"angle {det['_angle_deg']:.1f} deg")
+            c = {k: np.asarray(det[k]) for k in ("near_left", "near_right", "far_left", "far_right")}
+            w = 0.5 * (np.linalg.norm(c["near_right"] - c["near_left"]) + np.linalg.norm(c["far_right"] - c["far_left"]))
+            h = 0.5 * (np.linalg.norm(c["far_left"] - c["near_left"]) + np.linalg.norm(c["far_right"] - c["near_right"]))
+            self.log.info(f"towel: {w * 100:.0f} x {h * 100:.0f} cm ({det['_area_m2'] * 1e4:.0f} cm^2), "
+                          f"rectangle fill {det['_fill']:.2f}, angle {det['_angle_deg']:.1f} deg")
+            if self.towel_size > 0:
+                bad = [n for n, v in (("width", w), ("depth", h)) if abs(v / self.towel_size - 1) > self.towel_size_tol]
+                if bad:
+                    self.ev("perceive_rejected", width=w, depth=h, expected=self.towel_size)
+                    self.log.error(f"towel looks {w * 100:.0f} x {h * 100:.0f} cm, expected {self.towel_size * 100:.0f} cm "
+                                   f"square (+-{self.towel_size_tol * 100:.0f}%): re-perceiving instead of planning on it")
+                    if self.out:
+                        import cv2
+                        cv2.imwrite(str(self.out / f"rejected_towel_obs{self.n_obs}.png"),
+                                    cv2.cvtColor(P.draw(bev, det, contour), cv2.COLOR_RGB2BGR))
+                    return False
         else:
             det, contour = P.landmarks_from_mask(bev)
             self.landmarks = P.as_plan_landmarks({k: v for k, v in det.items() if not k.startswith("_")})
@@ -924,7 +944,7 @@ class FoldTask:
         if attempt > 1:
             self.log.warn(f"{st['label']}: retry {attempt - 1}: re-perceiving")
             self.ev("retry", step=st["label"], attempt=attempt)
-            self.last_obs = self.observe(purpose="retry")
+            self.last_obs = self.observe(purpose="retry", looks=self.nearest_look() if self.cloth == "towel" else None)
         # Did the previous attempt at this step close on nothing (post-lift check)?
         post_lift_miss = attempt > 1 and any(f.get("step") == st["label"] and f.get("post_lift")
                                              for f in self.grasp_failures)
@@ -971,7 +991,8 @@ class FoldTask:
         completes = all(s["fold"] != st["fold"] for s in self.steps[k + 1:])
         if not (final or k in self.inspect_steps or self.observe_every_step):
             return True
-        obs = self.last_obs = self.observe(purpose="final" if final else "verify")
+        obs = self.last_obs = self.observe(purpose="final" if final else "verify",
+                                           looks=self.nearest_look() if self.cloth == "towel" and not final else None)
         if not completes:
             return True
         done = [self.folds[i] for i in self.folds_done]
@@ -1143,6 +1164,8 @@ class FoldNode(Node):
         dp("align_edge_target", 0.06)  # m from base to near table edge after closing the gap
         dp("align_edge_max", 0.15)  # gap above this triggers turn-drive-turn
         dp("align_turn_clearance", 0.25)  # need at least this gap to turn 90 deg without hitting the table
+        dp("towel_size", 0.0)  # m, side of a square towel; > 0: reject detections whose sides are off by > tol
+        dp("towel_size_tol", 0.35)
         dp("cloth", "shirt")  # "shirt" | "towel" (square towel folded into quarters)
         dp("out_dir", "")
         # Run recording (see runlog.py). meta_* describe the physical setup for the run record.
@@ -1180,8 +1203,10 @@ class FoldNode(Node):
             except Exception:  # noqa: BLE001  (no pose yet: draw the status bar only)
                 R, t = np.eye(3), np.array([0.0, 0.0, -100.0])
             out = V.render(rgb, K, R, t, self.task.view)
-            msg = self.io.bridge.cv2_to_imgmsg(out, encoding="bgr8")
-            msg.header = img.header
+            # Built by hand: cv_bridge.cv2_to_imgmsg breaks under OpenCV 5 (type codes changed).
+            out = np.ascontiguousarray(out, dtype=np.uint8)
+            msg = Image(header=img.header, height=out.shape[0], width=out.shape[1], encoding="bgr8",
+                        is_bigendian=0, step=out.shape[1] * 3, data=out.tobytes())
             self.view_pub.publish(msg)
             snap, self.task.view_snap = self.task.view_snap, None
             if snap and self.task.out:
@@ -1191,7 +1216,7 @@ class FoldNode(Node):
                 self._n_snap += 1
                 cv2.imwrite(str(d / f"{self._n_snap:03d}_{snap}.jpg"), out)
         except Exception as e:  # noqa: BLE001  (the view must never break the fold)
-            self.get_logger().debug(f"view: {e}")
+            self.get_logger().warn(f"view: {type(e).__name__}: {e}", throttle_duration_sec=10.0)
 
     def start(self):
         self.tree.setup(node=self, timeout=15.0)
