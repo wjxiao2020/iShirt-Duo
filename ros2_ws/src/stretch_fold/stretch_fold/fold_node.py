@@ -577,6 +577,8 @@ class FoldTask:
         self.cloth = p("cloth")
         self.segment = p("segment")
         self.towel_size, self.towel_size_tol = p("towel_size"), p("towel_size_tol")
+        self.shirt_angle = None if p("shirt_angle_deg") < -360 else p("shirt_angle_deg")
+        self.shirt_min_iou = p("shirt_min_iou")
         self.align_base = p("align_base")
         self.aim_looks, self.look_target = p("aim_looks"), tuple(p("look_target"))
         self.look_bx, self.look_bx_low, self.low_z = p("look_base_x"), p("look_base_x_low"), p("low_surface_z")
@@ -855,7 +857,26 @@ class FoldTask:
                                     cv2.cvtColor(P.draw(bev, det, contour), cv2.COLOR_RGB2BGR))
                     return False
         else:
-            det, contour = P.landmarks_from_mask(bev)
+            det, contour = P.landmarks_from_mask(bev, expect_angle_deg=self.shirt_angle)
+            need = ("hem_left", "hem_right", "armpit_left", "armpit_right", "shoulder_left", "shoulder_right",
+                    "sleeve_left_end", "sleeve_right_end")
+            missing = [k for k in need if k not in det]
+            problems = [f"missing {', '.join(missing)}"] if missing else []
+            if det.get("_template_iou", 0) < self.shirt_min_iou:
+                problems.append(f"template fit {det.get('_template_iou', 0):.2f} < {self.shirt_min_iou:.2f}")
+            if not missing:
+                hem_y = 0.5 * (det["hem_left"][1] + det["hem_right"][1])
+                sh_y = 0.5 * (det["shoulder_left"][1] + det["shoulder_right"][1])
+                if not hem_y > sh_y:  # robot at y=0: the hem must be the nearer edge
+                    problems.append("hem is not nearer the robot than the shoulders")
+            if problems:
+                self.ev("perceive_rejected", problems=problems, template_iou=det.get("_template_iou"))
+                self.log.error("shirt landmarks rejected (" + "; ".join(problems) + "): re-perceiving")
+                if self.out:
+                    import cv2
+                    cv2.imwrite(str(self.out / f"rejected_shirt_obs{self.n_obs}.png"),
+                                cv2.cvtColor(P.draw(bev, det, contour), cv2.COLOR_RGB2BGR))
+                return False
             self.landmarks = P.as_plan_landmarks({k: v for k, v in det.items() if not k.startswith("_")})
         self.ev("perceive", obs=self.n_obs, landmarks=self.landmarks, mask_cells=int(bev.sum()),
                 angle_deg=det.get("_angle_deg"), template_iou=det.get("_template_iou"))
@@ -1213,6 +1234,8 @@ class FoldNode(Node):
         dp("align_edge_target", 0.06)  # m from base to near table edge after closing the gap
         dp("align_edge_max", 0.15)  # gap above this triggers turn-drive-turn
         dp("align_turn_clearance", 0.25)  # need at least this gap to turn 90 deg without hitting the table
+        dp("shirt_angle_deg", 0.0)  # known lay-out: 0 = hem toward the robot; < -360 = search all orientations
+        dp("shirt_min_iou", 0.6)  # reject landmark sets whose template fit is worse
         dp("towel_size", 0.0)  # m, side of a square towel; > 0: reject detections whose sides are off by > tol
         dp("towel_size_tol", 0.35)
         dp("cloth", "shirt")  # "shirt" | "towel" (square towel folded into quarters)

@@ -295,13 +295,20 @@ def _rot(t):
     return np.array([[np.cos(t), -np.sin(t)], [np.sin(t), np.cos(t)]])
 
 
-def _best_orientation(pts_w, ctr, area, theta0, size=300):
+def _best_orientation(pts_w, ctr, area, theta0, size=300, expect=None, tol=np.radians(40)):
     """Of the four principal-axis orientations, the one whose canonical silhouette best
-    overlaps the t-shirt template. Returns (theta, IoU)."""
+    overlaps the t-shirt template. Returns (theta, IoU).
+
+    expect (rad): known lay-out orientation (e.g. 0 = hem toward the robot). Only candidates
+    within `tol` of it are tried, plus 5-degree steps around it: on a noisy, low-contrast mask
+    the principal axis and the free four-way choice flip the shirt around."""
     T = _template_mask(area, size)
     best = (theta0, -1.0)
-    for k in range(4):
-        th = theta0 + k * np.pi / 2
+    cands = [theta0 + k * np.pi / 2 for k in range(4)]
+    if expect is not None:
+        wrap = lambda a: abs((a + np.pi) % (2 * np.pi) - np.pi)
+        cands = [c for c in cands if wrap(c - expect) < tol] + [expect + np.radians(d) for d in range(-25, 26, 5)]
+    for th in cands:
         q = ((pts_w - ctr) @ _rot(-th).T / GRID_RES + size / 2).astype(np.int32)
         img = np.zeros((size, size), np.uint8)
         cv2.fillPoly(img, [q], 1)
@@ -312,7 +319,7 @@ def _best_orientation(pts_w, ctr, area, theta0, size=300):
     return best
 
 
-def landmarks_from_mask(bev):
+def landmarks_from_mask(bev, expect_angle_deg=None):
     """bev: bool grid (rows = y, cols = x). Returns (dict landmark name -> world xy, contour).
 
     The silhouette is rotated into a canonical frame (sleeves along x, hem toward +y): the
@@ -336,7 +343,8 @@ def landmarks_from_mask(bev):
         theta0 = 0.5 * np.arctan2(2 * mo["mu11"], mo["mu20"] - mo["mu02"])  # principal axis (grid frame)
         ctr = grid_to_xy(np.array([[mo["m10"] / mo["m00"], mo["m01"] / mo["m00"]]]))[0]
         pts_w = grid_to_xy(c[:, 0, :])
-        theta, fit = _best_orientation(pts_w, ctr, mo["m00"] * GRID_RES ** 2, theta0)
+        theta, fit = _best_orientation(pts_w, ctr, mo["m00"] * GRID_RES ** 2, theta0,
+                                       expect=None if expect_angle_deg is None else np.radians(expect_angle_deg))
         if best is None or fit > best[0]:
             best = (fit, c, ctr, pts_w, theta)
     fit, c, ctr, pts_w, theta = best
