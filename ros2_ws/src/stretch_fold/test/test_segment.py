@@ -128,3 +128,21 @@ def test_view_render_projects_corners_onto_towel():
     assert ok.all()
     for u, v in np.round(uv).astype(int):  # every projected corner lies on the segmented towel (±3 px)
         assert m[max(0, v - 3):v + 4, max(0, u - 3):u + 4].any()
+
+
+@pytest.mark.parametrize("err_deg", [1.0, -1.5, 2.5])
+def test_level_camera_removes_head_tilt_error(err_deg):
+    """A ~1-2 deg head-calibration tilt moves the towel 2-5 cm; re-levelling on the known
+    surface height brings the corners back to < 1 cm."""
+    rgb, depth, K, R_true, t = render(towel_deg=8.0, towel_rgb=(205, 190, 222))
+    truth = cv2.boxPoints(((0.02, -0.38), (0.32, 0.32), 8.0))
+    fwd = R_true[:, 2]
+    R_bad = P._axis_rot(np.cross([fwd[0], fwd[1], 0.0], [0, 0, 1.0]), math.radians(err_deg)) @ R_true
+    dbg = {}
+    m = P.segment_table_depth(rgb, depth, K, R_bad, t, TZ, debug=dbg)
+    _, cs_bad = corners(m, K, R_bad, t)
+    R_fix, deg = P.level_camera(depth, K, R_bad, t, dbg["table"] & ~m, TZ)
+    _, cs_fix = corners(m, K, R_fix, t)
+    assert abs(deg + err_deg) < 0.1
+    assert worst_corner_err(cs_bad, truth) > 0.015
+    assert worst_corner_err(cs_fix, truth) < 0.01

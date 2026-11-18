@@ -105,6 +105,55 @@ def segment_table_depth(rgb, depth, K, R, t, table_z, band=(-0.015, 0.05), ring_
     return mask.astype(bool)
 
 
+def _axis_rot(axis, ang):
+    a = np.asarray(axis, float) / np.linalg.norm(axis)
+    K_ = np.array([[0, -a[2], a[1]], [a[2], 0, -a[0]], [-a[1], a[0], 0]])
+    return np.eye(3) + np.sin(ang) * K_ + (1 - np.cos(ang)) * K_ @ K_
+
+
+def level_camera(depth, K, R, t, surface, z_true, max_deg=3.0, iters=3):
+    """Correct a small camera tilt error from a surface of known height (e.g. the floor, z=0).
+
+    The head camera's calibrated pose is ~1 deg off on the real robot: the floor reconstructs
+    2-5 cm low and cloth projected onto it lands a few cm toward the robot. Rotating the pose
+    about the camera centre (around the horizontal axis across the view) until the depth points
+    of `surface` (bool image mask) sit at z_true removes most of it. Returns (R_corrected, deg).
+    """
+    h, w = depth.shape
+    v, u = np.nonzero(surface & np.isfinite(depth) & (depth > 0.05))
+    if len(u) < 500:
+        return R, 0.0
+    if len(u) > 20000:
+        sel = np.random.default_rng(0).choice(len(u), 20000, replace=False)
+        u, v = u[sel], v[sel]
+    z = depth[v, u]
+    pc = np.stack([(u - K[0, 2]) / K[0, 0] * z, (v - K[1, 2]) / K[1, 1] * z, z], -1)
+    t = np.asarray(t, float)
+    Rc, total = np.asarray(R, float), 0.0
+    for _ in range(iters):
+        P = pc @ Rc.T + t
+        hz = P[:, 2]
+        keep = np.abs(hz - np.median(hz)) < 0.05
+        c = np.median(P[keep], axis=0)
+        vh = np.array([c[0] - t[0], c[1] - t[1], 0.0])
+        if np.linalg.norm(vh) < 0.1:
+            break
+        axis = np.cross(vh, [0.0, 0.0, 1.0])
+        # dz/dang of c rotated about the camera centre, by finite difference
+        d = 1e-3
+        cz = (t + _axis_rot(axis, d) @ (c - t))[2]
+        slope = (cz - c[2]) / d
+        if abs(slope) < 1e-6:
+            break
+        ang = (z_true - c[2]) / slope
+        ang = float(np.clip(ang, -np.radians(max_deg) - total, np.radians(max_deg) - total))
+        Rc = _axis_rot(axis, ang) @ Rc
+        total += ang
+        if abs(ang) < np.radians(0.02):
+            break
+    return Rc, float(np.degrees(total))
+
+
 def draw_segmentation(rgb, mask, debug):
     """Colour image with the table region (blue tint), colour-sample ring (yellow) and cloth (red)."""
     img = rgb.copy()

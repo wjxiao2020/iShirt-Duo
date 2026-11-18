@@ -379,7 +379,15 @@ class StretchIO:
             if hold and abs(dx) > 0.05:
                 self.hold_heading()
             bx, by, yaw = self.base_xy_yaw()
-            self.send({"translate_mobile_base": dx}, duration=max(1.0, abs(dx) / 0.2), settle=False)
+            try:
+                self.send({"translate_mobile_base": dx}, duration=max(1.0, abs(dx) / 0.2), settle=False)
+            except MotionError as e:
+                # On carpet the base can stall a few cm short and the driver's 10 s goal timeout
+                # fires; callers (move_base_to_x, approach) re-measure and correct, so continue.
+                if "error_code=-4" not in str(e):
+                    raise
+                self.log.warn(f"base move {dx:+.3f} m timed out; continuing from where it stopped")
+                self.ev("base_timeout", dx=dx)
             self.wait_settled(base_goal=np.array([bx + dx * math.cos(yaw), by + dx * math.sin(yaw)]))
 
     def move_base_to_x(self, x):
@@ -741,7 +749,8 @@ class FoldTask:
             rgb, K, R, t = self.io.head_look(*look)
             if self.rl:
                 self.rl.capture(rgb, K, R, t, obs=self.n_obs, look=i, look_cmd=list(look), purpose=purpose,
-                                base=self.io.base_xy_yaw(), table_z=self.table_z, segment=self.segment)
+                                base=self.io.base_xy_yaw(), table_z=self.table_z, segment=self.segment,
+                                depth=self.io.last_aligned_depth)
             if self.segment == "table_depth":
                 dbg = {}
                 # Nothing lies below the floor: on a low surface accept a deep band below it (dark carpet
@@ -752,6 +761,12 @@ class FoldTask:
                         table_lab=dbg["table_lab"], thr=dbg["thr"])
                 self.log.info(f"segment obs {self.n_obs} look {i}: table {dbg['table_px']} px, cloth {dbg['cloth_px']} px, "
                               f"colour threshold {dbg['thr']:.1f}")
+                if self.table_source == "param":
+                    # Known surface height (e.g. the floor): re-level the camera pose from the depth of the
+                    # bare surface before projecting the cloth (head calibration is ~1 deg off on the robot).
+                    R, deg = P.level_camera(self.io.last_aligned_depth, K, R, t, dbg["table"] & ~m, self.table_z)
+                    self.ev("level_camera", obs=self.n_obs, look=i, correction_deg=deg)
+                    self.log.info(f"level camera obs {self.n_obs} look {i}: corrected tilt {deg:+.2f} deg")
                 import cv2
                 seg_bgr = cv2.cvtColor(P.draw_segmentation(rgb, m, dbg), cv2.COLOR_RGB2BGR)
                 self.view.seg_thumb = cv2.resize(cv2.rotate(seg_bgr, cv2.ROTATE_90_CLOCKWISE), None, fx=0.3, fy=0.3)
