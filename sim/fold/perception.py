@@ -71,9 +71,13 @@ def segment_table_depth(rgb, depth, K, R, t, table_z, band=(-0.015, 0.05), ring_
     debug: dict to fill with intermediate masks/values for logging.
     """
     hgt = pixel_heights(depth, K, R, t)
+    # The band widens with range: D435i depth noise grows with distance (~1-2 % of range), so a
+    # fixed band breaks a far surface (the floor at 1.5-3 m) into fragments.
     with np.errstate(invalid="ignore"):
-        on = (hgt > table_z + band[0]) & (hgt < table_z + band[1])
-    on8 = cv2.morphologyEx(on.astype(np.uint8), cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
+        rng_ = np.nan_to_num(depth, nan=0.0)
+        on = (hgt > table_z + band[0] - 0.015 * rng_) & (hgt < table_z + band[1] + 0.01 * rng_)
+    on8 = cv2.morphologyEx(on.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((7, 7), np.uint8))
+    on8 = cv2.morphologyEx(on8, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
     n, lab_cc, stats, _ = cv2.connectedComponentsWithStats(on8, 8)
     if n < 2:
         raise RuntimeError("no table surface in the depth image")

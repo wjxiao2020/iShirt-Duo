@@ -55,6 +55,7 @@ from tf2_ros import Buffer, TransformListener
 from trajectory_msgs.msg import JointTrajectoryPoint
 
 from stretch_fold import geometry as G
+from stretch_fold import view as V
 from stretch_fold import runlog as RL
 from stretch_fold import repo_root, use_fold_lib
 
@@ -199,6 +200,16 @@ class StretchIO:
         """One FollowJointTrajectory goal (single point). Raises MotionError unless SUCCEEDED."""
         if not self.fjt.wait_for_server(timeout_sec=120.0):
             raise MotionError("follow_joint_trajectory server not available")
+        if "wrist_extension" in joints and joints["wrist_extension"] <= 0.02:
+            # Arm already (nearly) retracted against its end stop: even a few-mm goal there can
+            # trip "wrist_extension contact detected". Leave the arm where it is.
+            try:
+                if abs(self.joint("wrist_extension") - joints["wrist_extension"]) < 0.015:
+                    joints = {k: v for k, v in joints.items() if k != "wrist_extension"}
+                    if not joints:
+                        return
+            except MotionError:
+                pass
         if "wrist_extension" in joints and joints["wrist_extension"] < self.ARM_MIN:
             # Fully retracted is the arm's hard stop: commanding 0.0 there trips the driver's
             # contact detection ("wrist_extension contact detected") without moving.
@@ -542,6 +553,10 @@ class FoldTask:
         self.cloth = p("cloth")
         self.segment = p("segment")
         self.align_base = p("align_base")
+        self.aim_looks, self.look_target = p("aim_looks"), tuple(p("look_target"))
+        self.look_bx, self.look_bx_low, self.low_z = p("look_base_x"), p("look_base_x_low"), p("low_surface_z")
+        self.view = V.ViewState()
+        self.view_snap = None  # name of the next view snapshot to save (set on behaviour-tree step ends)
         self.align_tol = p("align_angle_tol_deg")
         self.edge_target, self.edge_max, self.turn_clear = p("align_edge_target"), p("align_edge_max"), p("align_turn_clearance")
         self.out = pathlib.Path(p("out_dir")) if p("out_dir") else None
@@ -577,6 +592,42 @@ class FoldTask:
     def ev(self, kind, **data):
         if self.rl:
             self.rl.event(kind, **data)
+        try:
+            self._view_event(kind, data)
+        except Exception:  # noqa: BLE001  (the view must never break the fold)
+            pass
+
+    def _view_event(self, kind, d):
+        v = self.view
+        if kind == "bt":
+            if d.get("phase") == "start":
+                v.status = f"{d['node']} ..."
+            else:
+                v.status = f"{d['node']}: {d.get('result')}"
+                if d.get("error"):
+                    v.error = str(d["error"]).strip().splitlines()[-1]
+                self.view_snap = f"{d['node']}_{d.get('result', '')}"
+        elif kind == "table_measurement":
+            if d.get("source") == "param":
+                v.table_z, v.table_info = d["z"], f"surface z {d['z']:.3f} m (param)"
+            elif d.get("estimate"):
+                e = d["estimate"]
+                v.table_z = e["z"]
+                v.table_info = f"table z {e['z']:.3f} m" + (f", edge {abs(e['edge_y']):.2f} m, {e['edge_angle_deg']:+.1f} deg"
+                                                           if e.get("edge_y") is not None else "")
+                if d.get("problems"):
+                    v.error = "; ".join(d["problems"])
+        elif kind == "perceive":
+            v.landmarks = {k: np.asarray(x, float) for k, x in d["landmarks"].items()}
+        elif kind == "plan":
+            v.last_check = f"plan: {len(d.get('steps', []))} steps"
+        elif kind == "grasp_check":
+            v.last_check = f"grasp check {d.get('step', '')}: {'HELD' if d.get('held') else 'EMPTY'}"
+        elif kind == "verify":
+            v.last_check = f"verify {d.get('step', '')}: IoU {d.get('observed_iou', 0):.2f}"
+        elif kind == "align":
+            if d.get("gap") is not None:
+                v.table_info = f"align: edge {d['gap']:.2f} m, {d['angle_deg']:+.1f} deg"
 
     # ---- grasp check
     def calibrate_gripper(self):
@@ -687,15 +738,19 @@ class FoldTask:
                                 base=self.io.base_xy_yaw(), table_z=self.table_z, segment=self.segment)
             if self.segment == "table_depth":
                 dbg = {}
-                m = P.segment_table_depth(rgb, self.io.last_aligned_depth, K, R, t, self.table_z, debug=dbg)
+                # Nothing lies below the floor: on a low surface accept a deep band below it (dark carpet
+                # gives sparse, biased depth: the floor read 3-5 cm low at 1.5-3 m on the robot).
+                band = (-0.15, 0.06) if self.table_z < self.low_z else (-0.015, 0.05)
+                m = P.segment_table_depth(rgb, self.io.last_aligned_depth, K, R, t, self.table_z, band=band, debug=dbg)
                 self.ev("segment", obs=self.n_obs, look=i, table_px=dbg["table_px"], cloth_px=dbg["cloth_px"],
                         table_lab=dbg["table_lab"], thr=dbg["thr"])
                 self.log.info(f"segment obs {self.n_obs} look {i}: table {dbg['table_px']} px, cloth {dbg['cloth_px']} px, "
                               f"colour threshold {dbg['thr']:.1f}")
+                import cv2
+                seg_bgr = cv2.cvtColor(P.draw_segmentation(rgb, m, dbg), cv2.COLOR_RGB2BGR)
+                self.view.seg_thumb = cv2.resize(cv2.rotate(seg_bgr, cv2.ROTATE_90_CLOCKWISE), None, fx=0.3, fy=0.3)
                 if self.out:
-                    import cv2
-                    cv2.imwrite(str(self.out / f"segment_obs{self.n_obs}_look{i}.jpg"),
-                                cv2.cvtColor(P.draw_segmentation(rgb, m, dbg), cv2.COLOR_RGB2BGR))
+                    cv2.imwrite(str(self.out / f"segment_obs{self.n_obs}_look{i}.jpg"), seg_bgr)
             else:
                 m = P.segment(rgb)
             b, _ = G.birdseye(m, K, R, t, self.table_z, *self.grid)
@@ -703,7 +758,31 @@ class FoldTask:
         self.io.work_pose()
         return bev
 
+    def aimed_looks(self):
+        """Two head looks aimed at the cloth area on a surface at self.table_z: pan/tilt from
+        geometry instead of fixed angles tuned for a 0.74 m table. Low surfaces (the floor)
+        use looks further along the base so the line of sight passes clear of the arm."""
+        try:
+            _, h = self.io.lookup(self.io.base_frame, "link_head_tilt")
+        except Exception:  # noqa: BLE001
+            h = np.array([0.0, 0.0, 1.30])
+        bx0 = self.look_bx_low if self.table_z < self.low_z else self.look_bx
+        tx, ty = self.look_target
+        looks = []
+        for bx in (bx0, -bx0):
+            cx, cy, cz = bx + h[0], h[1], h[2]
+            gx = np.sign(bx) * tx
+            pan = math.atan2(ty - cy, gx - cx)
+            tilt = -math.atan2(cz - self.table_z, math.hypot(gx - cx, ty - cy))
+            looks.append((float(bx), float(pan), float(np.clip(tilt, -1.45, 0.0))))
+        return looks
+
     def perceive(self):
+        if self.aim_looks:
+            self.looks = self.aimed_looks()
+            self.log.info("head looks for surface z %.3f m: " % self.table_z
+                          + ", ".join(f"(base_x {b:+.2f}, pan {p:+.2f}, tilt {t:+.2f})" for b, p, t in self.looks))
+            self.ev("looks", looks=self.looks, table_z=self.table_z)
         bev = self.observe(purpose="perceive")
         if self.cloth == "towel":
             det, contour = P.towel_corners_from_mask(bev)
@@ -838,6 +917,8 @@ class FoldTask:
         empty grasp (post-lift check) the retry also moves 2 cm into the cloth and grasps at
         single-layer height."""
         st, fold = self.steps[k], self.folds[self.steps[k]["fold"]]
+        self.view.step, self.view.grasp = st["label"], np.asarray(st["grasp"], float)
+        self.view.place, self.view.fold_line = G.target_for(st["grasp"], fold), (fold[0], fold[1])
         attempt = self.attempts[k] = self.attempts.get(k, 0) + 1
         grasp = np.asarray(st["grasp"], float)
         if attempt > 1:
@@ -1052,6 +1133,11 @@ class FoldNode(Node):
         dp("use_fixer", False)
         dp("abort_below_iou", 0.0)
         dp("max_steps", 7)
+        dp("aim_looks", False)  # recompute head looks (pan/tilt) from the measured surface height
+        dp("look_target", [0.19, -0.48])  # aim point (|x| toward the look's own side, y) on the surface
+        dp("look_base_x", 0.62)  # base_x of the two looks on a table ...
+        dp("look_base_x_low", 0.9)  # ... and on a low surface / the floor (line of sight clears the arm)
+        dp("low_surface_z", 0.3)  # surfaces below this count as "low"
         dp("align_base", True)  # AlignToTable: square up to the table edge and close the gap before folding
         dp("align_angle_tol_deg", 1.5)
         dp("align_edge_target", 0.06)  # m from base to near table edge after closing the gap
@@ -1069,6 +1155,10 @@ class FoldNode(Node):
             pathlib.Path(self.get_parameter("out_dir").value).mkdir(parents=True, exist_ok=True)
         self.io = StretchIO(self)
         self.task = FoldTask(self, self.io)
+        from rclpy.callback_groups import MutuallyExclusiveCallbackGroup
+        self.view_pub = self.create_publisher(Image, "/stretch_fold/view", 1)
+        self._n_snap = 0
+        self.create_timer(0.2, self._publish_view, callback_group=MutuallyExclusiveCallbackGroup())
         self.tree = py_trees_ros.trees.BehaviourTree(build_tree(self.task, self.io, self.get_logger()))
         self.done = None
         if self.task.rl:
@@ -1076,6 +1166,32 @@ class FoldNode(Node):
             meta = {k[5:]: v for k, v in params.items() if k.startswith("meta_")}
             self.task.rl.start(params=params, meta=meta, repo_root=repo_root())
             self.get_logger().info(f"recording run to {self.task.rl.dir}")
+
+    def _publish_view(self):
+        """Annotated head-camera image at 5 Hz on /stretch_fold/view (+ a snapshot per step end)."""
+        try:
+            img, info = self.io._img, self.io._info
+            if img is None or info is None:
+                return
+            rgb = self.io.bridge.imgmsg_to_cv2(img, desired_encoding="rgb8")
+            K = np.array(info.k, float).reshape(3, 3)
+            try:
+                R, t = self.io.lookup(self.io.plan_frame, img.header.frame_id, Time.from_msg(img.header.stamp), timeout=0.05)
+            except Exception:  # noqa: BLE001  (no pose yet: draw the status bar only)
+                R, t = np.eye(3), np.array([0.0, 0.0, -100.0])
+            out = V.render(rgb, K, R, t, self.task.view)
+            msg = self.io.bridge.cv2_to_imgmsg(out, encoding="bgr8")
+            msg.header = img.header
+            self.view_pub.publish(msg)
+            snap, self.task.view_snap = self.task.view_snap, None
+            if snap and self.task.out:
+                import cv2
+                d = self.task.out / "view"
+                d.mkdir(exist_ok=True)
+                self._n_snap += 1
+                cv2.imwrite(str(d / f"{self._n_snap:03d}_{snap}.jpg"), out)
+        except Exception as e:  # noqa: BLE001  (the view must never break the fold)
+            self.get_logger().debug(f"view: {e}")
 
     def start(self):
         self.tree.setup(node=self, timeout=15.0)
@@ -1086,6 +1202,8 @@ class FoldNode(Node):
         st = tree.root.status
         if st in (py_trees.common.Status.SUCCESS, py_trees.common.Status.FAILURE) and self.done is None:
             self.done = st
+            self.task.view.status = f"FOLD {st.name}  ({time.time() - self.task.t0:.0f} s)"
+            self.task.view_snap = f"FOLD_{st.name}"
             self.get_logger().info(f"FOLD {st.name}  ({time.time() - self.task.t0:.0f} s)\n"
                                    + py_trees.display.unicode_tree(tree.root, show_status=True))
             self.task._save()

@@ -109,3 +109,22 @@ def test_towel_plan_folds_into_quarters():
     pts = G.mask_points(bev, P.GRID_X, P.GRID_Y, P.GRID_RES)
     folded = G.raster(G.apply_folds(pts, folds), P.GRID_X, P.GRID_Y, P.GRID_RES)
     assert abs(folded.sum() / bev.sum() - 0.25) < 0.03
+
+
+def test_view_render_projects_corners_onto_towel():
+    """The Fold view draws the detected corners where the towel is in the live image."""
+    from stretch_fold import view as V
+    rgb, depth, K, R, t = render(towel_deg=8.0)
+    m = P.segment_table_depth(rgb, depth, K, R, t, TZ)
+    det, cs = corners(m, K, R, t)
+    st = V.ViewState()
+    st.table_z, st.status = TZ, "test"
+    st.landmarks = {k: v for k, v in det.items() if not k.startswith("_")}
+    steps, folds = G.plan_towel(st.landmarks)
+    st.step, st.grasp, st.place = steps[0]["label"], steps[0]["grasp"], G.target_for(steps[0]["grasp"], folds[0])
+    out = V.render(rgb, K, R, t, st, rotate=False, width=rgb.shape[1])
+    assert out.shape == rgb.shape
+    uv, ok = V.project(np.c_[cs, np.full(4, TZ)], K, R, t)
+    assert ok.all()
+    for u, v in np.round(uv).astype(int):  # every projected corner lies on the segmented towel (±3 px)
+        assert m[max(0, v - 3):v + 4, max(0, u - 3):u + 4].any()

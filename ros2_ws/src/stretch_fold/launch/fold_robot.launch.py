@@ -32,6 +32,8 @@ ARGS = {
     "table_z": "0.74",  # only used with table_source:=param
     "layer_thickness": "0.002",  # real t-shirt layer
     "max_steps": "7",
+    "viewer": "true",  # open the "Fold view" window (annotated head camera; display only)
+    "aim_looks": "true",  # aim the two head looks from the measured surface height (table or floor)
     "align_base": "true",  # square up to the table edge / close the gap before folding
     "cloth": "shirt",  # "shirt" | "towel" (square towel, folded into quarters)
     "segment": "table_depth",  # depth-gated colour-vs-table (pale cloth, small tables) | "saturation"
@@ -58,7 +60,8 @@ def _setup(context):
     params = {
         "table_source": lc("table_source"), "table_z": float(lc("table_z")),
         "layer_thickness": float(lc("layer_thickness")),
-        "max_steps": int(lc("max_steps")), "cloth": lc("cloth"), "segment": lc("segment"), "align_base": lc("align_base") == "true", "use_fixer": lc("use_fixer") == "true", "traj": lc("traj"),
+        "max_steps": int(lc("max_steps")), "cloth": lc("cloth"), "segment": lc("segment"), "align_base": lc("align_base") == "true",
+        "aim_looks": lc("aim_looks") == "true", "use_fixer": lc("use_fixer") == "true", "traj": lc("traj"),
         "height_ratio": float(lc("height_ratio")), "grasp_check": lc("grasp_check"),
         "grasp_held_margin": float(lc("grasp_held_margin")), "out_dir": str(out), "record": True,
         "meta_shirt": lc("shirt"), "meta_surface": lc("surface"), "meta_operator": lc("operator"),
@@ -66,6 +69,12 @@ def _setup(context):
     }
     fold = Node(package="stretch_fold", executable="fold_node", output="screen", emulate_tty=True, parameters=[params])
     actions = [fold, RegisterEventHandler(OnProcessExit(target_action=fold, on_exit=[Shutdown(reason="fold finished")]))]
+    if lc("viewer") == "true":
+        import os
+        if os.environ.get("DISPLAY"):
+            actions.append(Node(package="stretch_fold", executable="viewer", name="fold_viewer", output="log"))
+        else:
+            print("[stretch_fold] viewer:=true but no DISPLAY; view /stretch_fold/view with rqt_image_view instead")
     if lc("record_bag") == "true":
         actions.insert(0, bag_process(out, camera=lc("record_camera") == "true"))
     print(f"[stretch_fold] recording this run to {out}")
