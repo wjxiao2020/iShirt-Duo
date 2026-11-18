@@ -2,8 +2,11 @@
 
     ros2 launch stretch_core stretch_driver.launch.py mode:=position
     ros2 launch stretch_core d435i_high_resolution.launch.py
-    ros2 launch stretch_fold fold_robot.launch.py table_z:=0.74 \\
+    ros2 launch stretch_fold fold_robot.launch.py \\
         shirt:="red tee S" surface:="black EVA mat" operator:=sean notes:="nail tips v1"
+
+The table height is measured with the head depth camera at start-up (MeasureTable). If that
+fails at a demo, bypass it with a tape-measured height: table_source:=param table_z:=0.74
 
 Each run is recorded to its own directory, runs_dir/<YYYYmmdd-HHMMSS>[_tag]:
 run.json, events.jsonl, captures/, plan.json (from the node) and bag/ (rosbag2, joint states,
@@ -25,7 +28,8 @@ from launch_ros.actions import Node
 from stretch_fold.recording import bag_process, new_run_dir
 
 ARGS = {
-    "table_z": "0.74",
+    "table_source": "measure",  # "measure" (head depth camera) | "param" (use table_z)
+    "table_z": "0.74",  # only used with table_source:=param
     "layer_thickness": "0.002",  # real t-shirt layer
     "max_steps": "7",
     "use_fixer": "false",
@@ -49,7 +53,8 @@ def _setup(context):
     lc = lambda n: LaunchConfiguration(n).perform(context)
     out = new_run_dir(lc("runs_dir"), lc("tag"))
     params = {
-        "table_z": float(lc("table_z")), "layer_thickness": float(lc("layer_thickness")),
+        "table_source": lc("table_source"), "table_z": float(lc("table_z")),
+        "layer_thickness": float(lc("layer_thickness")),
         "max_steps": int(lc("max_steps")), "use_fixer": lc("use_fixer") == "true", "traj": lc("traj"),
         "height_ratio": float(lc("height_ratio")), "grasp_check": lc("grasp_check"),
         "grasp_held_margin": float(lc("grasp_held_margin")), "out_dir": str(out), "record": True,

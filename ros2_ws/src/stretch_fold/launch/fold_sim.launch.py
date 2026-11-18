@@ -3,8 +3,9 @@
     ros2 launch stretch_fold fold_sim.launch.py [use_mujoco_viewer:=true] [use_rviz:=false]
         [shirt_args:="--yaw 10 --dx 0.02 --table-friction 1.2"] [fold_node:=true] [tag:=latest] [max_steps:=7]
         [traj:=flat|gfold] [height_ratio:=1.0] [grasp_check:=gripper_pos|none]
-        [record_bag:=false] [record_camera:=false] [notes:="..."]
+        [table_source:=measure|param] [record_bag:=false] [record_camera:=false] [notes:="..."]
         [shirt_args:="--from-run <recorded run dir>"]   # same shirt layout as a recorded run
+        [shirt_args:="--table-z 0.68"]                  # a different table; the fold node measures it
 
 The fold node is the same executable as on the real robot (fold_robot.launch.py).
 """
@@ -56,7 +57,7 @@ def _setup(context):
                     parameters=[{"out_dir": out, "max_steps": int(lc("max_steps")),
                                  "use_fixer": lc("use_fixer") == "true", "traj": lc("traj"),
                                  "height_ratio": float(lc("height_ratio")), "grasp_check": lc("grasp_check"),
-                                 "record": True, "meta_shirt": "sim", "meta_surface": "sim", "meta_operator": "",
+                                 "table_source": lc("table_source"), "record": True, "meta_shirt": "sim", "meta_surface": "sim", "meta_operator": "",
                                  "meta_notes": lc("notes") + (" " if lc("notes") else "") + f"shirt_args={lc('shirt_args')!r}"}])
         actions.append(TimerAction(period=5.0, actions=[fold]))
         # One run per launch: when the fold node finishes, take the sim down too (a second
@@ -81,6 +82,8 @@ def generate_launch_description():
         DeclareLaunchArgument("traj", default_value="flat", choices=["flat", "gfold"], description="carry path"),
         DeclareLaunchArgument("height_ratio", default_value="1.0", description="g-fold peak height / grasp distance from the fold line"),
         DeclareLaunchArgument("grasp_check", default_value="gripper_pos", choices=["gripper_pos", "none"]),
+        DeclareLaunchArgument("table_source", default_value="measure", choices=["measure", "param"],
+                              description="measure the table with the head depth camera, or use table_z=0.74"),
         DeclareLaunchArgument("record_bag", default_value="false", choices=["true", "false"],
                               description="rosbag2 of joint states, odom, TF, driver status into <out>/bag"),
         DeclareLaunchArgument("record_camera", default_value="false", choices=["true", "false"]),

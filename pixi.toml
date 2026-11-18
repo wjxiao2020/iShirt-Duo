@@ -76,7 +76,11 @@ view1 = { cmd = "mjpython sim/stage1_rigid.py", env = { FOLD_VIEW = "1" } }
 view2 = { cmd = "mjpython sim/stage2_cloth_point.py", env = { FOLD_VIEW = "1" } }
 view3 = { cmd = "mjpython sim/stage3_shirt_fold.py", env = { FOLD_VIEW = "1" } }
 # ROS 2: fold node + MuJoCo sim driver (same node as on the real robot)
+# One-time: build the stretch_ros2 packages the sim launch needs (robot model, sim RViz config)
+ament-build = { cmd = "colcon build --symlink-install --packages-up-to stretch_simulation stretch_description", cwd = "ament_ws" }
 ros-build = { cmd = "colcon build --symlink-install", cwd = "ros2_ws" }
 ros-fold = { cmd = "ros2 launch stretch_fold fold_sim.launch.py", depends-on = ["ros-build"] }
 ros-fold-headless = { cmd = "ros2 launch stretch_fold fold_sim.launch.py use_mujoco_viewer:=false", depends-on = ["ros-build"] }
 ros-eval = { cmd = "ros2 run stretch_fold sim_eval" }
+# Unit tests. ROS 2's launch_testing pytest plugins are too old for this pytest and abort it; these tests don't use them.
+test = { cmd = "pytest -p no:launch_testing -p no:launch_ros ros2_ws/src/stretch_fold/test" }
