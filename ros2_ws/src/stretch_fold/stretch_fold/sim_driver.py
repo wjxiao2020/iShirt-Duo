@@ -62,11 +62,16 @@ def scene_path() -> pathlib.Path:
     return ROOT / "sim" / "build" / "ros_scene.xml"
 
 
-def build(shirt_kw: dict, table_friction: float = 0.6) -> pathlib.Path:
-    """Build the cloth scene XML (main process). Adds extra grasp equalities for multi-layer pinches."""
+def build(shirt_kw: dict, table_friction: float = 0.6, table_z: float | None = None) -> pathlib.Path:
+    """Build the cloth scene XML (main process). Adds extra grasp equalities for multi-layer pinches.
+    table_z moves the tabletop (default fold.scene.TABLE_Z); the fold node is not told, it measures it."""
+    from fold import scene
     from fold.cloth import tshirt
     from fold.scene import build_scene
 
+    if table_z is not None:
+        scene.TABLE_Z = table_z  # read by scene.table_xml when the scene is built
+        shirt_kw = {**shirt_kw, "z": table_z + 0.006}
     shirt = tshirt(**shirt_kw)
     path = scene_path()
     build_scene(cloth=shirt, path=path, table_friction=table_friction)
@@ -321,6 +326,7 @@ def main():
     ap.add_argument("--scale", type=float, default=1.0)
     ap.add_argument("--friction", type=float, default=0.7)
     ap.add_argument("--table-friction", type=float, default=0.6, help="tabletop friction; a rubber mat is ~1.2")
+    ap.add_argument("--table-z", type=float, default=None, help="tabletop height (m); default 0.74")
     ap.add_argument("--from-run", default=None,
                     help="recorded run dir: lay the shirt where that run's robot detected it (overrides --yaw/--dx/--dy/--scale)")
     a = ap.parse_args(remove_ros_args(sys.argv)[1:])
@@ -330,7 +336,7 @@ def main():
 
         shirt_kw.update(shirt_kw_from_run(a.from_run))
         print(f"[fold sim] shirt from run {a.from_run}: {shirt_kw}", flush=True)
-    build(shirt_kw, table_friction=a.table_friction)
+    build(shirt_kw, table_friction=a.table_friction, table_z=a.table_z)
 
     from stretch_mujoco_driver import stretch_mujoco_driver as drv
 

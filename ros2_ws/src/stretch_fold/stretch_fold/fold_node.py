@@ -9,11 +9,14 @@ Interfaces used (identical on the real robot, `stretch_driver` in position mode)
   service /switch_to_position_mode                       (std_srvs/Trigger)
   topic   /stretch/joint_states                          (sensor_msgs/JointState)
   topic   /camera/color/image_raw + /camera/color/camera_info
+  topic   /camera/depth/image_rect_raw + /camera/depth/camera_info   (table measurement)
   TF      odom -> base_link -> ... -> camera_color_optical_frame, link_grasp_center
 
 Tree:
   FoldShirt (sequence)
     PositionMode
+    CalibrateGripper         empty close -> finger position for the grasp check
+    Retry(MeasureTable)      head depth image -> table height + near edge (fold.table)
     Retry(Perceive)          two head looks -> fused table-plane mask -> landmarks
     Plan                     landmarks -> 7 pick-place steps over 5 fold lines
     Folds (sequence)
@@ -57,6 +60,7 @@ from stretch_fold import repo_root, use_fold_lib
 
 use_fold_lib()
 from fold import perception as P  # noqa: E402  (shared classical perception library)
+from fold import table as TB  # noqa: E402  (table height / edge from depth)
 
 PITCH_DOWN = -1.57
 
@@ -103,11 +107,17 @@ class StretchIO:
         self.off = None
         self._img: Image | None = None
         self._info: CameraInfo | None = None
+        self._depth: Image | None = None
+        self._depth_info: CameraInfo | None = None
         self.ev = lambda kind, **d: None  # set by FoldTask to its run log
         node.create_subscription(JointState, p("joint_states_topic").value, self._on_js, 10, callback_group=cbg)
         node.create_subscription(Odometry, p("odom_topic").value, self._on_odom, 10, callback_group=cbg)
         node.create_subscription(Image, p("image_topic").value, self._on_img, qos_profile_sensor_data, callback_group=cbg)
         node.create_subscription(CameraInfo, p("camera_info_topic").value, self._on_info, qos_profile_sensor_data, callback_group=cbg)
+        if p("table_source").value == "measure":
+            node.create_subscription(Image, p("depth_topic").value, self._on_depth, qos_profile_sensor_data, callback_group=cbg)
+            node.create_subscription(CameraInfo, p("depth_info_topic").value, self._on_depth_info, qos_profile_sensor_data,
+                                     callback_group=cbg)
 
     def _on_js(self, m):
         self._js, self._js_wall = m, time.time()
@@ -120,6 +130,12 @@ class StretchIO:
 
     def _on_info(self, m):
         self._info = m
+
+    def _on_depth(self, m):
+        self._depth = m
+
+    def _on_depth_info(self, m):
+        self._depth_info = m
 
     # ---- low level
     @staticmethod
@@ -359,15 +375,40 @@ class StretchIO:
         if self.joint("joint_lift") < z - 0.01:
             self.send({"joint_lift": z})
 
-    def head_look(self, base_x, pan, tilt):
-        """Stow the arm out of view, drive aside, aim the head, wait until still, grab RGB."""
+    def aim_head(self, base_x, pan, tilt):
+        """Stow the arm out of view, drive aside, aim the head."""
         self._raise_clear()
         self.send({"wrist_extension": 0.0, "joint_wrist_pitch": PITCH_DOWN, "joint_wrist_yaw": 0.0})
         self.move_base_to_x(base_x)
         # Swing the gripper out of view (-1.2 presses on a stop in sim and shoves the base).
         self.send({"joint_wrist_pitch": 0.0, "joint_wrist_yaw": 1.57 if base_x > 0 else -1.0})
         self.send({"joint_lift": 0.80, "joint_head_pan": pan, "joint_head_tilt": tilt}, duration=2.0)
+
+    def head_look(self, base_x, pan, tilt):
+        """Aim the head (arm stowed), wait until still, grab RGB."""
+        self.aim_head(base_x, pan, tilt)
         return self.capture()
+
+    def capture_depth(self, timeout=30.0, fresh=2):
+        """Depth image (metres, float) taken after the robot came to rest, its K, and the depth
+        camera pose (R, t) in the plan frame at the image stamp. Accepts the real D435i's 16UC1
+        (millimetres) and the sim driver's 32FC1 (metres)."""
+        t_still = self.node.get_clock().now() + Duration(seconds=0.3)
+        t0, seen, last = time.time(), 0, None
+        while time.time() - t0 < timeout:
+            img, info = self._depth, self._depth_info
+            if img is not None and info is not None and img is not last and Time.from_msg(img.header.stamp) > t_still:
+                last, seen = img, seen + 1
+                if seen >= fresh:
+                    depth = self.bridge.imgmsg_to_cv2(img, desired_encoding="passthrough").astype(float)
+                    if img.encoding in ("16UC1", "mono16"):
+                        depth *= 0.001
+                    depth[~np.isfinite(depth) | (depth <= 0)] = np.nan
+                    K = np.array(info.k, float).reshape(3, 3)
+                    R, t = self.lookup(self.plan_frame, img.header.frame_id, Time.from_msg(img.header.stamp))
+                    return depth, K, R, t
+            time.sleep(0.05)
+        raise MotionError("no fresh depth image (is the depth stream on? see depth_topic)")
 
     def capture(self, timeout=30.0, fresh=2):
         """Image taken after the robot came to rest (the `fresh`-th new frame after a short
@@ -402,7 +443,11 @@ class FoldTask:
     def __init__(self, node: Node, io: StretchIO):
         self.node, self.io, self.log = node, io, node.get_logger()
         p = lambda n: node.get_parameter(n).value
-        self.table_z = p("table_z")
+        self.table_z = p("table_z")  # replaced by the measured height in measure_table()
+        self.table_source = p("table_source")
+        self.table_look = tuple(p("table_look"))
+        self.table_z_limits = tuple(p("table_z_limits"))
+        self.table = None  # fold.table.TableEstimate once measured
         hl = list(p("head_looks"))
         self.looks = [tuple(hl[i:i + 3]) for i in range(0, len(hl), 3)]
         self.lift_frac, self.overshoot = p("lift_frac"), p("overshoot")
@@ -454,6 +499,39 @@ class FoldTask:
         self.ev("gripper_calibration", empty=self.grip_empty, margin=self.grasp_held_margin)
         self.log.info(f"gripper empty-close position {self.grip_empty:.3f} "
                       f"(held if > {self.grip_empty + self.grasp_held_margin:.3f})")
+        return True
+
+    def measure_table(self):
+        """Table height (and the edge facing the robot) from one head depth image, so an unknown
+        table needs no hand-measured table_z. Fails, rather than guessing, if the result is
+        implausible; relaunch with table_source:=param table_z:=<metres> to bypass."""
+        if self.table_source == "param":
+            self.log.info(f"table: using table_z param {self.table_z:.3f} m (table_source=param)")
+            self.ev("table_measurement", source="param", z=self.table_z)
+            return True
+        self.io.aim_head(*self.table_look)
+        depth, K, R, t = self.io.capture_depth()
+        est = TB.estimate_table(depth, K, R, t, base_xy_yaw=self.io.base_xy_yaw())
+        problems = TB.check(est, z_limits=self.table_z_limits)
+        self.ev("table_measurement", source="depth", estimate=est.as_dict() if est else None, problems=problems,
+                configured_z=self.table_z)
+        if problems:
+            self.log.error("TABLE MEASUREMENT FAILED: " + "; ".join(problems))
+            return False
+        msg = (f"table: top at {est.z:.3f} m (fit rms {est.rms_mm:.1f} mm, tilt {est.tilt_deg:.1f} deg, "
+               f"{est.n_inliers} points; table_z param was {self.table_z:.3f})")
+        if est.edge_y is not None:
+            msg += f"; near edge {abs(est.edge_y):.3f} m from base, {est.edge_angle_deg:+.1f} deg to the drive axis"
+        else:
+            msg += "; near edge not visible"
+        self.log.info(msg)
+        if est.edge_angle_deg is not None and abs(est.edge_angle_deg) > 5.0:
+            # Folding works in the odom frame from the detected cloth, so this is not fatal; but
+            # side folds drive the base along its own axis, i.e. diagonally across the table.
+            self.log.warn(f"robot is parked {est.edge_angle_deg:+.1f} deg to the table edge; re-park it square for best results")
+        self.table, self.table_z = est, est.z
+        self.io.table_z = est.z
+        self.io.work_pose()
         return True
 
     def holding(self, label=""):
@@ -768,6 +846,7 @@ def build_tree(task: FoldTask, io: StretchIO, logger):
     root = S("FoldShirt", memory=True, children=[
         J("PositionMode", io.position_mode),
         J("CalibrateGripper", task.calibrate_gripper),
+        R("RetryMeasureTable", J("MeasureTable", task.measure_table), num_failures=2),
         R("RetryPerceive", J("Perceive", task.perceive), num_failures=2),
         J("Plan", task.plan),
         Expand("ExpandPlan"),
@@ -789,7 +868,12 @@ class FoldNode(Node):
         dp("odom_topic", "/odom")
         dp("image_topic", "/camera/color/image_raw")
         dp("camera_info_topic", "/camera/color/camera_info")
-        dp("table_z", 0.74)
+        dp("table_z", 0.74)  # used as-is only with table_source=param
+        dp("table_source", "measure")  # "measure": head depth camera at start-up | "param": trust table_z
+        dp("depth_topic", "/camera/depth/image_rect_raw")  # same name on the robot (16UC1 mm) and in sim (32FC1 m)
+        dp("depth_info_topic", "/camera/depth/camera_info")
+        dp("table_look", [0.0, -1.57, -1.1])  # base_x, head pan, head tilt for the measurement
+        dp("table_z_limits", [0.45, 1.0])  # reject measurements outside (m)
         dp("arm_extension_max", 0.52)
         dp("lift_range", [0.1, 1.09])
         dp("gripper_joint", "joint_gripper_finger_left")
@@ -850,7 +934,9 @@ class FoldNode(Node):
                                      "pick_places": len(tk.executed), "folds_done": len(tk.folds_done),
                                      "grasp_failures": tk.grasp_failures,
                                      "observed_iou_last": tk.log_rows[-1]["observed_iou_vs_ideal"] if tk.log_rows else None,
-                                     "gripper_empty": tk.grip_empty})
+                                     "gripper_empty": tk.grip_empty,
+                                     "table_z_used": tk.table_z,
+                                     "table_measured": tk.table.as_dict() if tk.table else None})
                 self.task.rl.close()
 
 
