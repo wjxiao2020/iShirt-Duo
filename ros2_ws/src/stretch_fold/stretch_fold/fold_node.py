@@ -476,6 +476,9 @@ class StretchIO:
         if self.joint("joint_lift") < z - 0.01:
             self.send({"joint_lift": z})
 
+    look_lift = 0.80  # lift height during head looks (FoldTask lowers it for front looks at the floor)
+    look_yaw = None  # gripper yaw during head looks; None = by side (below)
+
     def aim_head(self, base_x, pan, tilt):
         """Stow the arm out of view, drive aside, aim the head."""
         self._raise_clear()
@@ -483,8 +486,9 @@ class StretchIO:
         self.move_base_to_x(base_x)
         # Swing the gripper out of view (-1.2 presses on a stop in sim and shoves the base).
         # -0.8 (not -1.0) on the real robot: at -1.0 the gripper stalled against the lift carriage.
-        self.send({"joint_wrist_pitch": 0.0, "joint_wrist_yaw": 1.57 if base_x > 0 else -0.8})
-        self.send({"joint_lift": 0.80, "joint_head_pan": pan, "joint_head_tilt": tilt}, duration=2.0)
+        yaw = self.look_yaw if self.look_yaw is not None else (1.57 if base_x > 0 else -0.8)
+        self.send({"joint_wrist_pitch": 0.0, "joint_wrist_yaw": yaw})
+        self.send({"joint_lift": self.look_lift, "joint_head_pan": pan, "joint_head_tilt": tilt}, duration=2.0)
 
     def head_look(self, base_x, pan, tilt):
         """Aim the head (arm stowed), wait until still, grab RGB."""
@@ -564,6 +568,7 @@ class FoldTask:
         self.align_base = p("align_base")
         self.aim_looks, self.look_target = p("aim_looks"), tuple(p("look_target"))
         self.look_bx, self.look_bx_low, self.low_z = p("look_base_x"), p("look_base_x_low"), p("low_surface_z")
+        self.look_mode, self.front_ty, self.front_lift = p("look_mode"), p("front_look_target_y"), p("front_look_lift")
         self.view = V.ViewState()
         self.view_snap = None  # name of the next view snapshot to save (set on behaviour-tree step ends)
         self.align_tol = p("align_angle_tol_deg")
@@ -787,6 +792,16 @@ class FoldTask:
             _, h = self.io.lookup(self.io.base_frame, "link_head_tilt")
         except Exception:  # noqa: BLE001
             h = np.array([0.0, 0.0, 1.30])
+        if self.look_mode == "front":
+            # One look from the parking spot, straight out over the arm side. On a low surface the
+            # arm is lowered (below the camera's line of sight) and the gripper turned along the
+            # base; on a table the arm stays up (lowering it could hit the table edge).
+            low = self.table_z < self.low_z
+            self.io.look_lift = self.front_lift if low else 0.80
+            self.io.look_yaw = 1.57 if low else None
+            pan = math.atan2(self.front_ty - h[1], 0.0 - h[0])
+            tilt = -math.atan2(h[2] - self.table_z, math.hypot(h[0], self.front_ty - h[1]))
+            return [(0.0, float(pan), float(np.clip(tilt, -1.45, 0.0)))]
         bx0 = self.look_bx_low if self.table_z < self.low_z else self.look_bx
         tx, ty = self.look_target
         looks = []
@@ -1174,6 +1189,10 @@ class FoldNode(Node):
         dp("look_base_x", 0.62)  # base_x of the two looks on a table ...
         dp("look_base_x_low", 0.9)  # ... and on a low surface / the floor (line of sight clears the arm)
         dp("low_surface_z", 0.3)  # surfaces below this count as "low"
+        dp("look_mode", "sides")  # "sides": two looks from base_x +-look_base_x | "front": one look from the
+        #                          parking spot (no driving: no odometry drift between looking and grasping)
+        dp("front_look_target_y", -0.52)  # aim point (plan y) of the front look
+        dp("front_look_lift", 0.35)  # arm height for a front look at a low surface: below the line of sight
         dp("align_base", True)  # AlignToTable: square up to the table edge and close the gap before folding
         dp("align_angle_tol_deg", 1.5)
         dp("align_edge_target", 0.06)  # m from base to near table edge after closing the gap
