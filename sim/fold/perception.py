@@ -59,7 +59,7 @@ def pixel_heights(depth, K, R, t):
 
 
 def segment_table_depth(rgb, depth, K, R, t, table_z, band=(-0.015, 0.05), ring_px=25, min_dist=5.0,
-                        light_w=1.0, debug=None):
+                        light_w=1.0, otsu_max_range=1.8, work_xy=None, debug=None):
     """Cloth on a table of unknown size, for pale cloth (grey/beige) where saturation fails.
 
     1. Depth gate: keep pixels within `band` of the table top. The floor behind a small table,
@@ -94,7 +94,18 @@ def segment_table_depth(rgb, depth, K, R, t, table_z, band=(-0.015, 0.05), ring_
     # never below min_dist (sensor noise / lighting gradients) unless the ring itself is quiet.
     dr = dist[ring]
     noise = float(np.median(dr) + 6 * np.median(np.abs(dr - np.median(dr))))
-    dt = np.clip(dist[table.astype(bool)], 0, 63.75)
+    # Otsu over the nearby surface only: bright clutter far away (a chair base 2 m off) would
+    # otherwise set the split and hide low-contrast cloth (grey shirt on dark carpet).
+    # Only pixels whose depth really is on the surface (not the closed holes: the robot's own
+    # white markers sit over the floor in the image), and nearby.
+    near = table.astype(bool) & on & (np.nan_to_num(depth, nan=99.0) < otsu_max_range)
+    if work_xy is not None:  # ... and inside the work area in front of the arm (plan-frame xy box)
+        v_, u_ = np.mgrid[0:depth.shape[0], 0:depth.shape[1]]
+        z_ = np.nan_to_num(depth, nan=0.0)
+        pc_ = np.stack([(u_ - K[0, 2]) / K[0, 0] * z_, (v_ - K[1, 2]) / K[1, 1] * z_, z_], -1) @ np.asarray(R, float).T + t
+        (x0, x1), (y0, y1) = work_xy
+        near &= (pc_[..., 0] > x0) & (pc_[..., 0] < x1) & (pc_[..., 1] > y0) & (pc_[..., 1] < y1)
+    dt = np.clip(dist[near if near.sum() > 2000 else table.astype(bool)], 0, 63.75)
     otsu, _ = cv2.threshold((dt * 4).astype(np.uint8)[:, None], 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
     thr = max(min(min_dist, noise), float(otsu) / 4)
     mask = (table.astype(bool) & (dist > thr)).astype(np.uint8)

@@ -344,7 +344,19 @@ class StretchIO:
 
     # ---- primitives
     def gripper(self, closed: bool):
-        self.send({self.grip_joint: self.grip_closed if closed else self.grip_open}, duration=0.8)
+        if closed:
+            self.send({self.grip_joint: self.grip_closed}, duration=0.8)
+            return
+        # Opening right after a hard squeeze sometimes stalls on the real gripper with a 0.8 s goal
+        # (timeout, fingers stay shut); a slower goal opens it. Retry once before failing.
+        for attempt in range(2):
+            try:
+                self.send({self.grip_joint: self.grip_open}, duration=1.5 if attempt == 0 else 3.0)
+                return
+            except MotionError as e:
+                if "error_code=-4" not in str(e) or attempt == 1:
+                    raise
+                self.log.warn("gripper open timed out; retrying slower")
 
     def gripper_pos(self, settle_s=0.5):
         """Finger position after the gripper has come to rest (cloth between the fingers stops
@@ -761,7 +773,10 @@ class FoldTask:
                 # Nothing lies below the floor: on a low surface accept a deep band below it (dark carpet
                 # gives sparse, biased depth: the floor read 3-5 cm low at 1.5-3 m on the robot).
                 band = (-0.15, 0.06) if self.table_z < self.low_z else (-0.015, 0.05)
-                m = P.segment_table_depth(rgb, self.io.last_aligned_depth, K, R, t, self.table_z, band=band, debug=dbg)
+                # Threshold from the work area in front of the arm only (x +-0.7 m along the base, up
+                # to 1.1 m out): far clutter and the robot's own parts no longer set it.
+                m = P.segment_table_depth(rgb, self.io.last_aligned_depth, K, R, t, self.table_z, band=band,
+                                          work_xy=((-0.7 + look[0], 0.7 + look[0]), (-1.1, -0.15)), debug=dbg)
                 self.ev("segment", obs=self.n_obs, look=i, table_px=dbg["table_px"], cloth_px=dbg["cloth_px"],
                         table_lab=dbg["table_lab"], thr=dbg["thr"])
                 self.log.info(f"segment obs {self.n_obs} look {i}: table {dbg['table_px']} px, cloth {dbg['cloth_px']} px, "
