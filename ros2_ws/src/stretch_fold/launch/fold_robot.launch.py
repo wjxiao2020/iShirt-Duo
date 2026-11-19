@@ -14,13 +14,14 @@ odom, TF, driver status; add record_camera:=true for the raw camera streams). Af
 
     ros2 run stretch_fold label_run <run_dir> --success yes --photo result.jpg
     ros2 run stretch_fold replay <run_dir>
+    ros2 run stretch_fold push_runs <run_dir>   # re-push after labelling (runs auto-push to robot-runs)
 
 Park the robot with its base under the table edge, arm side facing the table, the shirt laid
 hem-toward-robot in front of it; odom starts where the driver was launched.
 """
 
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, OpaqueFunction, RegisterEventHandler, Shutdown
+from launch.actions import DeclareLaunchArgument, ExecuteProcess, OpaqueFunction, RegisterEventHandler, Shutdown, TimerAction
 from launch.event_handlers import OnProcessExit
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
@@ -50,6 +51,7 @@ ARGS = {
     "runs_dir": "~/stretch_fold_runs",
     "tag": "",
     "record_bag": "true",
+    "push_runs": "true",  # after the fold: commit the run (minus bag/) to the robot-runs branch and push
     "record_camera": "false",
     "shirt": "",
     "surface": "",
@@ -72,7 +74,15 @@ def _setup(context):
         "meta_notes": lc("notes"),
     }
     fold = Node(package="stretch_fold", executable="fold_node", output="screen", emulate_tty=True, parameters=[params])
-    actions = [fold, RegisterEventHandler(OnProcessExit(target_action=fold, on_exit=[Shutdown(reason="fold finished")]))]
+    on_exit = [Shutdown(reason="fold finished")]
+    if lc("push_runs") == "true":
+        # Push this run (and any earlier one whose push failed), then shut down. The short delay lets
+        # rosbag2 close its files; push_runs skips bag/ anyway.
+        push = ExecuteProcess(cmd=["ros2", "run", "stretch_fold", "push_runs", "--runs-dir", lc("runs_dir")],
+                              output="screen", name="push_runs")
+        on_exit = [TimerAction(period=2.0, actions=[push]),
+                   RegisterEventHandler(OnProcessExit(target_action=push, on_exit=[Shutdown(reason="fold finished")]))]
+    actions = [fold, RegisterEventHandler(OnProcessExit(target_action=fold, on_exit=on_exit))]
     if lc("viewer") == "true":
         import os
         if os.environ.get("DISPLAY"):

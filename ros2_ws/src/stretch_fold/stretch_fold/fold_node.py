@@ -973,7 +973,10 @@ class FoldTask:
             else:
                 io.move_to(np.r_[grasp_xy + 0.15 * (goal - grasp_xy), lift_h], order="together", max_corrections=1)
                 io.move_to(np.r_[grasp_xy + 0.5 * (goal - grasp_xy), lift_h], order="together", max_corrections=1)
-                io.move_to(np.r_[goal, place_z + 0.03], order="together", max_corrections=3)
+                # "auto" (not "together"): reach the place point at carry height, then lower. "together"
+                # dropped the lift to place height at the half-way point and only then drove the base,
+                # dragging the flap flat across the cloth on side folds (towel fold 1, shirt sleeves).
+                io.move_to(np.r_[goal, place_z + 0.03], order="auto", max_corrections=3)
             io.lower_to(place_z)
         finally:
             io.gripper(False)  # always let go, even on a motion error

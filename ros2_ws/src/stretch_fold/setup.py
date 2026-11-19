@@ -29,6 +29,7 @@ setup(
             "replay = stretch_fold.replay:main",
             "label_run = stretch_fold.runlog:label_main",
             "viewer = stretch_fold.viewer:main",
+            "push_runs = stretch_fold.push_runs:main",
         ],
     },
 )
