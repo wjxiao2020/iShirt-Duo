@@ -1,0 +1,37 @@
+{"t": 0.009, "kind": "run_start"}
+{"t": 0.242, "kind": "bt", "node": "PositionMode", "phase": "start"}
+{"t": 0.266, "kind": "bt", "node": "PositionMode", "phase": "end", "result": "SUCCESS", "error": null}
+{"t": 0.443, "kind": "bt", "node": "CalibrateGripper", "phase": "start"}
+{"t": 1.796, "kind": "cmd", "joints": {"joint_gripper_finger_left": -0.3}, "duration": 0.8, "status": 4, "error_code": 0, "dt": 1.33}
+{"t": 5.081, "kind": "cmd", "joints": {"joint_gripper_finger_left": 0.5}, "duration": 1.5, "status": 4, "error_code": 0, "dt": 2.51}
+{"t": 5.335, "kind": "gripper_calibration", "empty": -0.2937334693691878, "margin": 0.05}
+{"t": 5.338, "kind": "bt", "node": "CalibrateGripper", "phase": "end", "result": "SUCCESS", "error": null}
+{"t": 5.441, "kind": "bt", "node": "MeasureTable", "phase": "start"}
+{"t": 5.443, "kind": "table_measurement", "source": "param", "z": 0.0}
+{"t": 5.443, "kind": "bt", "node": "MeasureTable", "phase": "end", "result": "SUCCESS", "error": null}
+{"t": 5.641, "kind": "bt", "node": "AlignToTable", "phase": "start"}
+{"t": 5.642, "kind": "bt", "node": "AlignToTable", "phase": "end", "result": "SUCCESS", "error": null}
+{"t": 5.841, "kind": "bt", "node": "Perceive", "phase": "start"}
+{"t": 5.844, "kind": "looks", "looks": [[0.0, -1.5885261808512807, -1.1646832417206554]], "table_z": 0.0}
+{"t": 9.535, "kind": "cmd", "joints": {"joint_lift": 0.98}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 3.67}
+{"t": 11.527, "kind": "cmd", "joints": {"wrist_extension": 0.01, "joint_wrist_pitch": -1.57, "joint_wrist_yaw": 0.0}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 1.32}
+{"t": 13.608, "kind": "cmd", "joints": {"joint_wrist_pitch": 0.0, "joint_wrist_yaw": 1.57}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 1.51}
+{"t": 20.103, "kind": "cmd", "joints": {"joint_lift": 0.35, "joint_head_pan": -1.5885261808512807, "joint_head_tilt": -1.1646832417206554}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 5.92}
+{"t": 21.438, "kind": "capture", "name": "cap001", "obs": 1, "look": 0, "purpose": "perceive"}
+{"t": 21.674, "kind": "segment", "obs": 1, "look": 0, "table_px": 684578, "cloth_px": 15423, "table_lab": [27.84313725490196, 127.0, 125.0], "thr": 33.5}
+{"t": 21.689, "kind": "level_camera", "obs": 1, "look": 0, "correction_deg": -1.7947394378024022}
+{"t": 27.708, "kind": "cmd", "joints": {"joint_lift": 0.98}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 5.94}
+{"t": 29.885, "kind": "cmd", "joints": {"joint_lift": 0.98, "joint_wrist_pitch": -1.57, "joint_wrist_yaw": 0.0, "joint_wrist_roll": 0.0, "joint_head_pan": -1.57, "joint_head_tilt": -0.9}, "duration": 1.5, "status": 4, "error_code": 0, "dt": 1.5}
+{"t": 30.526, "kind": "bt", "node": "Perceive", "phase": "end", "result": "FAILURE", "error": "ValueError: attempt to get argmax of an empty sequence"}
+{"t": 30.842, "kind": "bt", "node": "Perceive", "phase": "start"}
+{"t": 30.845, "kind": "looks", "looks": [[0.0, -1.6401594554919803, -1.1829896090561687]], "table_z": 0.0}
+{"t": 30.887, "kind": "cmd", "joints": {"joint_wrist_pitch": -1.57, "joint_wrist_yaw": 0.0}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 0.02}
+{"t": 32.656, "kind": "cmd", "joints": {"joint_wrist_pitch": 0.0, "joint_wrist_yaw": 1.57}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 1.5}
+{"t": 38.967, "kind": "cmd", "joints": {"joint_lift": 0.35, "joint_head_pan": -1.6401594554919803, "joint_head_tilt": -1.1829896090561687}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 5.94}
+{"t": 40.236, "kind": "capture", "name": "cap002", "obs": 2, "look": 0, "purpose": "perceive"}
+{"t": 40.386, "kind": "segment", "obs": 2, "look": 0, "table_px": 661535, "cloth_px": 16165, "table_lab": [30.980392156862745, 127.0, 124.0], "thr": 34.0}
+{"t": 40.403, "kind": "level_camera", "obs": 2, "look": 0, "correction_deg": -1.8914884797982696}
+{"t": 46.407, "kind": "cmd", "joints": {"joint_lift": 0.98}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 5.91}
+{"t": 48.621, "kind": "cmd", "joints": {"joint_lift": 0.98, "joint_wrist_pitch": -1.57, "joint_wrist_yaw": 0.0, "joint_wrist_roll": 0.0, "joint_head_pan": -1.57, "joint_head_tilt": -0.9}, "duration": 1.5, "status": 4, "error_code": 0, "dt": 1.54}
+{"t": 49.279, "kind": "bt", "node": "Perceive", "phase": "end", "result": "FAILURE", "error": "ValueError: attempt to get argmax of an empty sequence"}
+{"t": 49.443, "kind": "run_end", "status": "FAILURE", "steps_planned": 0, "pick_places": 0, "folds_done": 0, "grasp_failures": [], "observed_iou_last": null, "gripper_empty": -0.2937334693691878, "table_z_used": 0.0, "table_measured": null}
