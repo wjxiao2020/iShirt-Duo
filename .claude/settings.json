@@ -1,0 +1,15 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "timeout": 180,
+            "command": "if [ -d \"$HOME/stretch_fold_runs\" ]; then cd \"$CLAUDE_PROJECT_DIR\" && git pull -q --ff-only 2>&1 | tail -2; PYTHONPATH=\"$CLAUDE_PROJECT_DIR/ros2_ws/src/stretch_fold\" python3 -m stretch_fold.push_runs 2>&1 | tail -5; fi; true"
+          }
+        ]
+      }
+    ]
+  }
+}

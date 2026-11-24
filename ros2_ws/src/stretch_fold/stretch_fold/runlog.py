@@ -115,14 +115,20 @@ class RunLog:
             self._events.write(json.dumps(rec) + "\n")
 
     # ---- captures/
-    def capture(self, rgb, K, R, t, **info) -> str:
-        """Save one camera image with its intrinsics K and pose (R, t: camera -> plan frame)."""
+    def capture(self, rgb, K, R, t, depth=None, **info) -> str:
+        """Save one camera image with its intrinsics K and pose (R, t: camera -> plan frame).
+        depth (metres, aligned to rgb, optional) is saved as capNNN_depth.png (uint16 mm, 0 = none)
+        so depth-based segmentation can be re-run offline."""
         import cv2
 
         with self._lock:
             self._n_cap += 1
             name = f"cap{self._n_cap:03d}"
         cv2.imwrite(str(self.dir / "captures" / f"{name}.png"), cv2.cvtColor(np.asarray(rgb), cv2.COLOR_RGB2BGR))
+        if depth is not None:
+            mm = np.nan_to_num(np.asarray(depth, float) * 1000.0, nan=0.0)
+            cv2.imwrite(str(self.dir / "captures" / f"{name}_depth.png"), np.clip(mm, 0, 65535).astype(np.uint16))
+            info["depth"] = f"{name}_depth.png"
         meta = {"K": K, "R": R, "t": t, "shape": list(np.asarray(rgb).shape), **info}
         (self.dir / "captures" / f"{name}.json").write_text(json.dumps(_jsonable(meta)))
         self.event("capture", name=name, **{k: v for k, v in info.items() if k in ("obs", "look", "purpose")})
