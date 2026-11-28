@@ -15,8 +15,10 @@ Interfaces used (identical on the real robot, `stretch_driver` in position mode)
 Tree:
   FoldShirt (sequence)
     PositionMode
-    CalibrateGripper         empty close -> finger position for the grasp check
+    CalibrateGripper         empty close (+ optional pinch of the cloth) -> grasp-check threshold
     Retry(MeasureTable)      head depth image -> table height + near edge (fold.table)
+    AlignToTable
+    TouchDown                low surfaces: lower the arm until it stops -> lowest lift / grasp height
     Retry(Perceive)          two head looks -> fused table-plane mask -> landmarks
     Plan                     landmarks -> 7 pick-place steps over 5 fold lines
     Folds (sequence)
@@ -72,6 +74,24 @@ class MotionError(RuntimeError):
 
 class Unreachable(MotionError):
     pass
+
+
+class Contact(MotionError):
+    """The driver aborted a goal on a guarded contact ("<joint> contact detected", error_code 100)."""
+
+    def __init__(self, msg, joint):
+        super().__init__(msg)
+        self.joint = joint
+
+
+CONTACT_ERROR = 100  # stretch_core joint_trajectory_server: guarded contact detected
+
+
+def contact_joint(error_code, error_string):
+    """Joint named in a driver contact abort ("joint_lift contact detected."), else None."""
+    if error_code != CONTACT_ERROR or "contact detected" not in (error_string or ""):
+        return None
+    return error_string.split("contact detected")[0].strip(" '\".")
 
 
 class GraspMiss(RuntimeError):
@@ -195,6 +215,26 @@ class StretchIO:
     LOOSE_JOINTS = {"joint_wrist_yaw", "joint_wrist_pitch", "joint_wrist_roll", "joint_head_pan", "joint_head_tilt"}
     LOOSE_TOL = 0.1  # rad
     ARM_MIN = 0.01  # m: lowest wrist_extension ever commanded (0.0 is the end stop)
+    STALE_CONTACT_S = 0.3  # a lift contact abort this fast, with the lift unmoved, is a leftover flag
+    CONTACT_RETRIES_UP = 4  # re-sends of a lift goal away from the floor after a stale contact abort
+    CONTACT_RETRIES_DOWN = 1  # ... toward the floor (there the contact may be real: resting on it)
+
+    def _lift_now(self):
+        try:
+            return float(self.joint("joint_lift"))
+        except MotionError:
+            return None
+
+    def _execute(self, goal):
+        """Send one goal and wait for its result: (ok, status, error_code, error_string, seconds)."""
+        gh = self._wait(self.fjt.send_goal_async(goal), 60.0)
+        if not gh.accepted:
+            raise MotionError(f"goal rejected: {dict(zip(goal.trajectory.joint_names, goal.trajectory.points[0].positions))}")
+        t_send = time.time()
+        res = self._wait(gh.get_result_async(), 300.0)
+        status, code = int(res.status), int(res.result.error_code)
+        return (status == GoalStatus.STATUS_SUCCEEDED and code == 0, status, code, res.result.error_string,
+                round(time.time() - t_send, 2))
 
     def send(self, joints: dict, duration=2.0, settle=True):
         """One FollowJointTrajectory goal (single point). Raises MotionError unless SUCCEEDED."""
@@ -220,25 +260,42 @@ class StretchIO:
         goal.trajectory.points = [JointTrajectoryPoint(
             positions=[float(v) for v in joints.values()],
             time_from_start=DurationMsg(sec=int(sec), nanosec=int((sec % 1) * 1e9)))]
-        gh = self._wait(self.fjt.send_goal_async(goal), 60.0)
-        if not gh.accepted:
-            raise MotionError(f"goal rejected: {joints}")
-        t_send = time.time()
-        res = self._wait(gh.get_result_async(), 300.0)
-        self.ev("cmd", joints=joints, duration=sec, status=int(res.status), error_code=int(res.result.error_code),
-                dt=round(time.time() - t_send, 2))
-        if res.status != GoalStatus.STATUS_SUCCEEDED or res.result.error_code != 0:
+        lift0 = self._lift_now() if "joint_lift" in joints else None
+        for attempt in range(self.CONTACT_RETRIES_UP + 1):
+            ok, status, code, err, dt = self._execute(goal)
+            self.ev("cmd", joints=joints, duration=sec, status=status, error_code=code, dt=dt)
+            cj = None if ok else contact_joint(code, err)
+            if cj != "joint_lift" or lift0 is None:
+                break
+            # The driver checks the lift's guarded-contact flag right after queuing the new move,
+            # so a flag left over from an earlier contact (even one in a previous run) fails the
+            # next lift goal within ~0.02 s without moving it. Re-sending a moment later works
+            # (robot runs 20261124-154843, -155633). A goal that moved before stopping hit
+            # something real: raise it to the caller (lower_to treats it as touching down).
+            lift1 = self._lift_now()
+            stale = dt < self.STALE_CONTACT_S and lift1 is not None and abs(lift1 - lift0) < 0.002
+            up = joints["joint_lift"] > lift0 + 0.002  # away from whatever is under the arm
+            if not stale or attempt >= (self.CONTACT_RETRIES_UP if up else self.CONTACT_RETRIES_DOWN):
+                break
+            wait = 0.5 * (attempt + 1)
+            self.log.warn(f"lift goal {joints['joint_lift']:.3f} failed on a stale contact flag after {dt:.2f} s "
+                          f"(lift still at {lift1:.3f}); re-sending in {wait:.1f} s")
+            self.ev("contact_retry", joints=joints, attempt=attempt + 1, lift=lift1, up=up, wait=wait)
+            time.sleep(wait)
+        if not ok:
             # Wrist/head goal that timed out just short of its target (a cable or the robot's own
             # lift can hold the wrist a few degrees off): close enough to keep going.
-            if res.result.error_code == -4 and set(joints) <= self.LOOSE_JOINTS:
+            if code == -4 and set(joints) <= self.LOOSE_JOINTS:
                 off = {k: abs(self.joint(k) - v) for k, v in joints.items()}
                 if max(off.values()) < self.LOOSE_TOL:
                     self.log.warn(f"goal timed out but within {self.LOOSE_TOL} rad, continuing: "
                                   + ", ".join(f"{k} off {d:.3f}" for k, d in off.items()))
                     self.ev("cmd_loose_ok", joints=joints, off=off)
                     return
-            raise MotionError(f"goal ended status={res.status} error_code={res.result.error_code} "
-                              f"'{res.result.error_string}' for {list(joints)}")
+            msg = f"goal ended status={status} error_code={code} '{err}' for {list(joints)}"
+            if cj:
+                raise Contact(msg, cj)
+            raise MotionError(msg)
         if settle:
             for attempt in range(2):  # one re-send at most
                 r = self.wait_settled(targets=joints)
@@ -473,14 +530,80 @@ class StretchIO:
             self.move_base_by(dx)
         return float(np.linalg.norm(p - self.grasp_point()))
 
-    def lower_to(self, z, tol=0.003):
+    def lower_to(self, z, tol=0.003, allow_contact=False):
         """Vertical move with the lift only. xy corrections happen at hover height, never with
-        the fingertips on the table (dragging them there yaws and shoves the base)."""
+        the fingertips on the table (dragging them there yaws and shoves the base).
+
+        Returns "reached", "limit" (stopped at the lowest lift allowed, see touch_down) or
+        "contact". allow_contact=True (grasp and place descents): a lift contact on the way down
+        means the fingertips (or the carriage, on something at the foot of the mast) are on the
+        surface, which is as low as the pinch can go, so stop there instead of failing."""
         for _ in range(3):
             e = z - self.grasp_point()[2]
             if abs(e) < tol:
-                return
-            self.send({"joint_lift": float(np.clip(self.joint("joint_lift") + e, *self.lift_range))}, duration=1.0)
+                return "reached"
+            q = self.joint("joint_lift")
+            cmd = float(np.clip(q + e, *self.lift_range))
+            if abs(cmd - q) < 0.001:
+                self.log.info(f"lower_to z {z:.3f}: at the lift limit {self.lift_range[0]:.3f}, "
+                              f"grasp centre at z {z - e:.3f}")
+                return "limit"
+            try:
+                self.send({"joint_lift": cmd}, duration=1.0)
+            except Contact as c:
+                if not allow_contact or c.joint != "joint_lift" or cmd > q:
+                    raise
+                gz, lift = float(self.grasp_point()[2]), self.joint("joint_lift")
+                self.log.warn(f"lift contact lowering to z {z:.3f}: touched down at z {gz:.3f} (lift {lift:.3f}); "
+                              "continuing from here")
+                self.ev("touchdown_contact", target_z=z, z=gz, lift=lift)
+                return "contact"
+        return "reached"
+
+    def touch_down(self, floor_z, start_above=0.04, step=0.004, max_below=0.04, clear=0.002):
+        """Find how low this robot's arm really goes here: from just above where the model puts
+        the floor, step the lift down until it stops (driver contact abort, or the lift not
+        following). Something at the foot of the mast (a bin, a clip), carpet pile, or an
+        uncalibrated URDF all move that point, and commanding below it trips the lift's contact
+        detection. Raises the lift's lower limit to just above the stop.
+
+        Arm retracted, wrist down (work pose): keep the floor under the retracted gripper clear.
+        Returns a dict for the run log."""
+        self.work_pose()
+        q0, z0 = self.joint("joint_lift"), float(self.grasp_point()[2])
+        q_model = q0 - (z0 - floor_z)  # lift at which the URDF puts the grasp centre on the surface
+        q = max(q_model + start_above, self.lift_range[0])
+        q_end = max(q_model - max_below, self.lift_range[0])
+        why, n = None, 0
+        try:
+            self.send({"joint_lift": q}, duration=2.0)
+        except Contact as c:  # stopped even higher than start_above over the model's floor
+            if c.joint != "joint_lift":
+                raise
+            why = "contact"
+        while q > q_end + 1e-4 and why is None:
+            q, n = max(q - step, q_end), n + 1
+            try:
+                self.send({"joint_lift": q}, duration=1.0, settle=False)
+                self.wait_settled(timeout=5.0)
+            except Contact as c:
+                if c.joint != "joint_lift":
+                    raise
+                why = "contact"
+            except MotionError as e:
+                if "error_code=-4" not in str(e):  # lift held short until the driver's goal timeout
+                    raise
+                why = "timeout"
+            if why is None and self.joint("joint_lift") > q + 0.004:
+                why = "blocked"  # stopped short with no error (a soft floor, or the sim)
+        lift, z = self.joint("joint_lift"), float(self.grasp_point()[2])
+        out = {"contact": why is not None, "stop": why, "lift": lift, "z": z, "model_lift": q_model,
+               "floor_z": floor_z, "steps": n, "xy": [float(v) for v in self.grasp_point()[:2]]}
+        if why is not None:
+            self.lift_range = (max(self.lift_range[0], lift + clear), self.lift_range[1])
+            out["lift_min"] = self.lift_range[0]
+        self.work_pose()
+        return out
 
     def _raise_clear(self, z=0.98):
         """Lift first, alone: rotating the wrist with the lift low swings the gripper into the
@@ -611,6 +734,13 @@ class FoldTask:
         self.grasp_check_lift = p("grasp_check_lift")
         self.grasp_held_margin = p("grasp_held_margin")
         self.grip_empty = None
+        # Pinch calibration: the operator puts one layer of the cloth between the fingers at
+        # start-up; the held threshold becomes a fraction of the measured cloth reading.
+        self.pinch_calibration, self.pinch_wait_s = p("pinch_calibration"), p("pinch_wait_s")
+        self.pinch_margin_frac, self.pinch_min_delta = p("pinch_margin_frac"), p("pinch_min_delta")
+        # TouchDown: "auto" (low surfaces) | "on" | "off"; reach_z_min = lowest grasp-centre z found.
+        self.touch_down_mode, self.touch_down_clear = p("touch_down"), p("touch_down_clear")
+        self.reach_z_min = None
         self.traj, self.height_ratio, self.carry_waypoints = p("traj"), p("height_ratio"), p("carry_waypoints")
         # Run recording (runlog.py): run.json, events.jsonl, captures/ in out_dir.
         self.rl = RL.RunLog(self.out) if (self.out and p("record")) else None
@@ -650,6 +780,9 @@ class FoldTask:
             v.landmarks = {k: np.asarray(x, float) for k, x in d["landmarks"].items()}
         elif kind == "plan":
             v.last_check = f"plan: {len(d.get('steps', []))} steps"
+        elif kind == "touch_down":
+            v.last_check = (f"touch-down: lift stops at {d['lift']:.3f} ({d['lift'] - d['model_lift']:+.3f} vs model)"
+                            if d.get("contact") else "touch-down: no stop (model floor ok)")
         elif kind == "grasp_check":
             v.last_check = f"grasp check {d.get('step', '')}: {'HELD' if d.get('held') else 'EMPTY'}"
         elif kind == "verify":
@@ -660,16 +793,47 @@ class FoldTask:
 
     # ---- grasp check
     def calibrate_gripper(self):
-        """Close the gripper in the air and record where the fingers stop with nothing in them."""
+        """Close the gripper in the air and record where the fingers stop with nothing in them.
+
+        pinch_calibration: then close once more on one layer of the cloth, held between the fingers
+        by the operator, and set the held threshold to pinch_margin_frac of the difference. A thin
+        T-shirt stops the fingers only ~0.01 short of the empty close on the SG3 gripper (robot runs
+        20261124-160314/-160708), well inside a fixed 0.05 margin, so every grasp read as empty."""
         if self.grasp_check != "gripper_pos":
             return True
         self.io.gripper(True)
         self.grip_empty = self.io.gripper_pos()
         self.io.gripper(False)
-        self.ev("gripper_calibration", empty=self.grip_empty, margin=self.grasp_held_margin)
+        pinch, source = None, "param"
+        if self.pinch_calibration:
+            pinch = self.pinch_close()
+            delta = pinch - self.grip_empty
+            if delta >= self.pinch_min_delta:
+                self.grasp_held_margin, source = self.pinch_margin_frac * delta, "pinch"
+                self.log.info(f"pinch calibration: cloth stops the fingers at {pinch:.3f}, {delta:.4f} short of empty")
+            else:
+                source = "param (pinch too close to empty)"
+                self.log.warn(f"pinch calibration: fingers closed to {pinch:.3f}, only {delta:.4f} from empty "
+                              f"(< {self.pinch_min_delta}): no cloth between them? keeping grasp_held_margin "
+                              f"{self.grasp_held_margin:.4f}")
+        self.ev("gripper_calibration", empty=self.grip_empty, margin=self.grasp_held_margin, pinch=pinch, source=source)
         self.log.info(f"gripper empty-close position {self.grip_empty:.3f} "
-                      f"(held if > {self.grip_empty + self.grasp_held_margin:.3f})")
+                      f"(held if > {self.grip_empty + self.grasp_held_margin:.3f}, margin from {source})")
         return True
+
+    def pinch_close(self):
+        """Open gripper; the operator holds one layer of the cloth between the fingers; close, read, open."""
+        self.log.warn(f"PINCH CALIBRATION: hold ONE layer of the cloth between the open fingers (keep your own "
+                      f"fingers clear); the gripper closes in {self.pinch_wait_s:.0f} s and opens again")
+        t_end = time.time() + self.pinch_wait_s
+        while (left := t_end - time.time()) > 0:
+            self.view.status = f"PINCH CALIBRATION: one layer of cloth between the fingers - closing in {left:.0f} s"
+            time.sleep(min(1.0, left))
+        self.view.status = "PINCH CALIBRATION: closing"
+        self.io.gripper(True)
+        pinch = self.io.gripper_pos()
+        self.io.gripper(False)
+        return pinch
 
     def measure_table(self):
         """Table height (and the edge facing the robot) from one head depth image, so an unknown
@@ -745,6 +909,30 @@ class FoldTask:
         else:
             self.log.warn("align: still off after two corrections; continuing")
         return True
+
+    def touch_down(self):
+        """On a low surface, find where the arm really stops (StretchIO.touch_down) so grasps aim
+        just above it instead of at the URDF's floor. Not finding a stop is fine (nothing under the
+        arm, the model is right); only a failed motion fails the step."""
+        mode = self.touch_down_mode
+        if mode == "off" or (mode == "auto" and self.table_z >= self.low_z):
+            return True
+        r = self.io.touch_down(self.table_z, clear=self.touch_down_clear)
+        self.ev("touch_down", **r)
+        if not r["contact"]:
+            self.log.info(f"touch-down: no stop down to lift {r['lift']:.3f} ({r['model_lift'] - r['lift']:+.3f} m "
+                          "below the model's floor); lift limit unchanged")
+            return True
+        self.reach_z_min = r["z"] + self.touch_down_clear
+        self.log.warn(f"touch-down ({r['stop']}): arm stops at lift {r['lift']:.3f}, {r['lift'] - r['model_lift']:+.3f} m "
+                      f"from where the model puts the surface; grasp centre there at z {r['z']:.3f}. Lowest lift now "
+                      f"{r['lift_min']:.3f}, grasps no lower than z {self.reach_z_min:.3f}")
+        return True
+
+    def grasp_z(self, n_grasp):
+        """Grasp-centre height for a pinch through n_grasp layers, never below what TouchDown found."""
+        z = self.table_z + 0.004 + (n_grasp - 1) * self.layer_t + self.grasp_dz
+        return z if self.reach_z_min is None else max(z, self.reach_z_min)
 
     def holding(self, label=""):
         """True/False from the finger position, None if the check is off or uncalibrated."""
@@ -906,8 +1094,9 @@ class FoldTask:
     def check_reach(self, k):
         st = self.steps[k]
         tgt = G.target_for(st["grasp"], self.folds[st["fold"]])
+        z = max(self.table_z, self.reach_z_min if self.reach_z_min is not None else self.table_z) + 0.03
         for name, xy in (("grasp", st["grasp"]), ("place", tgt)):
-            if not self.io.reachable(np.r_[xy, self.table_z + 0.03], margin=0.01):
+            if not self.io.reachable(np.r_[xy, z], margin=0.01):
                 self.log.error(f"{st['label']}: {name} point {np.round(xy, 3)} unreachable")
                 return False
         return True
@@ -926,7 +1115,7 @@ class FoldTask:
         goal = target_xy + self.overshoot * travel / dist
         n_grasp = 1 if low else max(1, G.layers_at(cloud, grasp_xy, cell))
         n_goal = G.layers_at(cloud, goal, cell, r=0.03)
-        z_grasp = self.table_z + 0.004 + (n_grasp - 1) * self.layer_t + self.grasp_dz
+        z_grasp = self.grasp_z(n_grasp)
         stack_top = self.table_z + (0.004 + (n_goal - 1) * self.layer_t if n_goal >= 1 else 0.0)
         place_z = max(self.table_z + self.place_height, stack_top + 0.012)
         hover = self.table_z + 0.10
@@ -938,9 +1127,9 @@ class FoldTask:
                 n_goal=n_goal, z_grasp=z_grasp, place_z=place_z, traj=self.traj, low=low)
         io.hold_heading()
         io.move_to(np.r_[grasp_xy, hover], tol=0.003)
-        io.lower_to(z_grasp)
+        descent = io.lower_to(z_grasp, allow_contact=True)
         gc, b = io.grasp_point(), io.base_xy_yaw()
-        self.ev("at_grasp", step=label, planned=np.r_[grasp_xy, z_grasp], measured=gc, base=b)
+        self.ev("at_grasp", step=label, planned=np.r_[grasp_xy, z_grasp], measured=gc, base=b, descent=descent)
         self.log.info(f"{label}: at grasp, error {100*np.linalg.norm(gc[:2]-grasp_xy):.1f} cm xy / {100*(gc[2]-z_grasp):+.1f} cm z; "
                       f"base ({b[0]:.3f},{b[1]:.3f},{b[2]:.3f})")
         io.gripper(True)
@@ -977,7 +1166,7 @@ class FoldTask:
                 # dropped the lift to place height at the half-way point and only then drove the base,
                 # dragging the flap flat across the cloth on side folds (towel fold 1, shirt sleeves).
                 io.move_to(np.r_[goal, place_z + 0.03], order="auto", max_corrections=3)
-            io.lower_to(place_z)
+            io.lower_to(place_z, allow_contact=True)
         finally:
             io.gripper(False)  # always let go, even on a motion error
             try:  # never let logging hide the motion error that got us here
@@ -1185,6 +1374,7 @@ def build_tree(task: FoldTask, io: StretchIO, logger):
         J("CalibrateGripper", task.calibrate_gripper),
         R("RetryMeasureTable", J("MeasureTable", task.measure_table), num_failures=2),
         J("AlignToTable", task.align_to_table),
+        J("TouchDown", task.touch_down),
         R("RetryPerceive", J("Perceive", task.perceive), num_failures=2),
         J("Plan", task.plan),
         Expand("ExpandPlan"),
@@ -1234,6 +1424,12 @@ class FoldNode(Node):
         dp("grasp_check", "gripper_pos")  # "gripper_pos" (finger position vs empty close) | "none"
         dp("grasp_check_lift", 0.03)
         dp("grasp_held_margin", 0.05)  # finger-joint units above empty close that count as cloth
+        dp("pinch_calibration", False)  # at start-up, also close on one layer of cloth held by the operator
+        dp("pinch_wait_s", 10.0)  # time to put the cloth between the fingers
+        dp("pinch_margin_frac", 0.5)  # held threshold = this fraction of (pinch - empty)
+        dp("pinch_min_delta", 0.002)  # smaller pinch reading = nothing was held: keep grasp_held_margin
+        dp("touch_down", "auto")  # find the arm's real lowest point: "auto" (low surfaces) | "on" | "off"
+        dp("touch_down_clear", 0.002)  # m above the touch-down stop for the lift limit and grasp height
         dp("use_fixer", False)
         dp("abort_below_iou", 0.0)
         dp("max_steps", 7)
