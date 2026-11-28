@@ -46,12 +46,11 @@ ARGS = {
     "traj": "flat",
     "height_ratio": "1.0",
     "grasp_check": "gripper_pos",
-    # Held threshold above the empty close. pinch_calibration measures it every run: after the empty
-    # close the gripper opens, waits pinch_wait_s for one layer of the shirt held between the fingers,
-    # closes on it and uses half the difference. grasp_held_margin is the fallback when nothing was
-    # held: 0.005, since a thin tee read only ~0.01 above empty (runs 20261124-160314/-160708).
+    # Held threshold above the empty close. pinch_calibration measures it every run, no operator: after
+    # Plan the robot pinches the shirt >= 4 cm inside its outline, lifts 3 cm, reads the fingers, puts it
+    # back and uses half the difference. grasp_held_margin is the fallback if that pinch fails: 0.005,
+    # since a thin tee read only ~0.01 above empty (runs 20261124-160314/-160708).
     "pinch_calibration": "true",
-    "pinch_wait_s": "10",
     "grasp_held_margin": "0.005",
     # Low surfaces (the floor): step the retracted arm down until it stops and never command the lift
     # below that. A bin at the foot of the mast or thick carpet stops it above where the URDF puts the
@@ -80,7 +79,7 @@ def _setup(context):
         "aim_looks": lc("aim_looks") == "true", "look_mode": lc("look_mode"), "use_fixer": lc("use_fixer") == "true", "traj": lc("traj"),
         "height_ratio": float(lc("height_ratio")), "grasp_check": lc("grasp_check"),
         "grasp_held_margin": float(lc("grasp_held_margin")), "out_dir": str(out), "record": True,
-        "pinch_calibration": lc("pinch_calibration") == "true", "pinch_wait_s": float(lc("pinch_wait_s")),
+        "pinch_calibration": lc("pinch_calibration") == "true",
         "touch_down": lc("touch_down"),
         "meta_shirt": lc("shirt"), "meta_surface": lc("surface"), "meta_operator": lc("operator"),
         "meta_notes": lc("notes"),

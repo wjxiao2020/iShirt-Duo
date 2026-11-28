@@ -15,12 +15,13 @@ Interfaces used (identical on the real robot, `stretch_driver` in position mode)
 Tree:
   FoldShirt (sequence)
     PositionMode
-    CalibrateGripper         empty close (+ optional pinch of the cloth) -> grasp-check threshold
+    CalibrateGripper         empty close -> finger position for the grasp check
     Retry(MeasureTable)      head depth image -> table height + near edge (fold.table)
     AlignToTable
     TouchDown                low surfaces: lower the arm until it stops -> lowest lift / grasp height
     Retry(Perceive)          two head looks -> fused table-plane mask -> landmarks
     Plan                     landmarks -> 7 pick-place steps over 5 fold lines
+    CalibratePinch           pinch the cloth well inside its outline -> held threshold for the grasp check
     Folds (sequence)
       <step k> (sequence): CheckReach, Retry(PickPlace), Verify
     FinalInspect
@@ -734,9 +735,9 @@ class FoldTask:
         self.grasp_check_lift = p("grasp_check_lift")
         self.grasp_held_margin = p("grasp_held_margin")
         self.grip_empty = None
-        # Pinch calibration: the operator puts one layer of the cloth between the fingers at
-        # start-up; the held threshold becomes a fraction of the measured cloth reading.
-        self.pinch_calibration, self.pinch_wait_s = p("pinch_calibration"), p("pinch_wait_s")
+        # Pinch calibration (CalibratePinch): after Plan the robot pinches the cloth well inside its
+        # outline and the held threshold becomes a fraction of that finger reading.
+        self.pinch_calibration, self.pinch_inset = p("pinch_calibration"), p("pinch_inset")
         self.pinch_margin_frac, self.pinch_min_delta = p("pinch_margin_frac"), p("pinch_min_delta")
         # TouchDown: "auto" (low surfaces) | "on" | "off"; reach_z_min = lowest grasp-centre z found.
         self.touch_down_mode, self.touch_down_clear = p("touch_down"), p("touch_down_clear")
@@ -793,47 +794,81 @@ class FoldTask:
 
     # ---- grasp check
     def calibrate_gripper(self):
-        """Close the gripper in the air and record where the fingers stop with nothing in them.
-
-        pinch_calibration: then close once more on one layer of the cloth, held between the fingers
-        by the operator, and set the held threshold to pinch_margin_frac of the difference. A thin
-        T-shirt stops the fingers only ~0.01 short of the empty close on the SG3 gripper (robot runs
-        20261124-160314/-160708), well inside a fixed 0.05 margin, so every grasp read as empty."""
+        """Close the gripper in the air and record where the fingers stop with nothing in them."""
         if self.grasp_check != "gripper_pos":
             return True
         self.io.gripper(True)
         self.grip_empty = self.io.gripper_pos()
         self.io.gripper(False)
-        pinch, source = None, "param"
-        if self.pinch_calibration:
-            pinch = self.pinch_close()
-            delta = pinch - self.grip_empty
-            if delta >= self.pinch_min_delta:
-                self.grasp_held_margin, source = self.pinch_margin_frac * delta, "pinch"
-                self.log.info(f"pinch calibration: cloth stops the fingers at {pinch:.3f}, {delta:.4f} short of empty")
-            else:
-                source = "param (pinch too close to empty)"
-                self.log.warn(f"pinch calibration: fingers closed to {pinch:.3f}, only {delta:.4f} from empty "
-                              f"(< {self.pinch_min_delta}): no cloth between them? keeping grasp_held_margin "
-                              f"{self.grasp_held_margin:.4f}")
-        self.ev("gripper_calibration", empty=self.grip_empty, margin=self.grasp_held_margin, pinch=pinch, source=source)
+        self.ev("gripper_calibration", empty=self.grip_empty, margin=self.grasp_held_margin)
         self.log.info(f"gripper empty-close position {self.grip_empty:.3f} "
-                      f"(held if > {self.grip_empty + self.grasp_held_margin:.3f}, margin from {source})")
+                      f"(held if > {self.grip_empty + self.grasp_held_margin:.3f})")
         return True
 
-    def pinch_close(self):
-        """Open gripper; the operator holds one layer of the cloth between the fingers; close, read, open."""
-        self.log.warn(f"PINCH CALIBRATION: hold ONE layer of the cloth between the open fingers (keep your own "
-                      f"fingers clear); the gripper closes in {self.pinch_wait_s:.0f} s and opens again")
-        t_end = time.time() + self.pinch_wait_s
-        while (left := t_end - time.time()) > 0:
-            self.view.status = f"PINCH CALIBRATION: one layer of cloth between the fingers - closing in {left:.0f} s"
-            time.sleep(min(1.0, left))
-        self.view.status = "PINCH CALIBRATION: closing"
-        self.io.gripper(True)
-        pinch = self.io.gripper_pos()
-        self.io.gripper(False)
-        return pinch
+    def pinch_point(self):
+        """Reachable cloth point as far from the cloth's outline as possible (at least pinch_inset),
+        where a single-layer pinch cannot miss the cloth. None if there is none."""
+        import cv2
+        res = self.grid[2]
+        m = np.pad(self.bev0.astype(np.uint8), 1)  # the grid edge counts as outline
+        depth = cv2.distanceTransform(m, cv2.DIST_L2, 5)[1:-1, 1:-1] * res  # m to the nearest non-cloth cell
+        r, c = np.nonzero(depth >= self.pinch_inset)
+        if not len(r):
+            return None
+        order = np.argsort(-depth[r, c])  # deepest first; a shirt's deepest points are out of reach
+        order = order[:: max(1, len(order) // 400)]
+        z = max(self.table_z, self.reach_z_min if self.reach_z_min is not None else self.table_z) + 0.03
+        for i in order:
+            xy = np.array([self.grid[0][0] + c[i] * res, self.grid[1][0] + r[i] * res])
+            if self.io.reachable(np.r_[xy, z], margin=-0.02):  # 2 cm inside the arm's limits
+                return xy
+        return None
+
+    def calibrate_pinch(self):
+        """Measure the held threshold on the actual cloth, with no operator: pinch one layer well
+        inside the cloth outline, lift grasp_check_lift (the same pinch-and-lift as the post-lift
+        grasp check), read the fingers, put it back down and let go. The threshold becomes
+        pinch_margin_frac of (pinch - empty close). A thin T-shirt stops the SG3 fingers only ~0.01
+        short of the empty close (robot runs 20261124-160314/-160708), well inside a fixed 0.05
+        margin, so every grasp read as empty. Falls back to grasp_held_margin if the pinch reads
+        like empty or the motion fails; never fails the fold."""
+        if not self.pinch_calibration or self.grasp_check != "gripper_pos" or self.grip_empty is None or self.bev0 is None:
+            return True
+        xy = self.pinch_point()
+        if xy is None:
+            self.log.warn(f"pinch calibration: no reachable cloth point {self.pinch_inset * 100:.0f} cm inside the "
+                          f"outline; keeping grasp_held_margin {self.grasp_held_margin:.4f}")
+            self.ev("pinch_calibration", source="param (no pinch point)", margin=self.grasp_held_margin)
+            return True
+        io, z, hover = self.io, self.grasp_z(1), self.table_z + 0.10
+        self.view.step, self.view.grasp, self.view.place = "pinch calibration", xy, None
+        pinch, err = None, None
+        try:
+            io.hold_heading()
+            io.move_to(np.r_[xy, hover], tol=0.003)
+            io.lower_to(z, allow_contact=True)
+            io.gripper(True)
+            try:
+                io.lower_to(z + self.grasp_check_lift)
+                pinch = io.gripper_pos()
+                io.lower_to(z + 0.004, allow_contact=True)  # lay the cloth back down before letting go
+            finally:
+                io.gripper(False)
+            io.lower_to(hover)
+        except MotionError as e:
+            err = f"{type(e).__name__}: {e}"
+            self.log.warn(f"pinch calibration motion failed ({err}); continuing with the fallback margin")
+        delta = None if pinch is None else pinch - self.grip_empty
+        if delta is not None and delta >= self.pinch_min_delta:
+            self.grasp_held_margin, source = self.pinch_margin_frac * delta, "pinch"
+        else:
+            source = "param (motion failed)" if pinch is None else "param (pinch read like empty)"
+        self.ev("pinch_calibration", xy=xy, z=z, pinch=pinch, empty=self.grip_empty, delta=delta,
+                margin=self.grasp_held_margin, source=source, error=err)
+        self.log.info(f"pinch calibration at {np.round(xy, 3)}: fingers {'n/a' if pinch is None else f'{pinch:.4f}'} "
+                      f"vs empty {self.grip_empty:.4f} -> held if > {self.grip_empty + self.grasp_held_margin:.4f} "
+                      f"(margin {self.grasp_held_margin:.4f} from {source})")
+        return True
 
     def measure_table(self):
         """Table height (and the edge facing the robot) from one head depth image, so an unknown
@@ -1377,6 +1412,7 @@ def build_tree(task: FoldTask, io: StretchIO, logger):
         J("TouchDown", task.touch_down),
         R("RetryPerceive", J("Perceive", task.perceive), num_failures=2),
         J("Plan", task.plan),
+        J("CalibratePinch", task.calibrate_pinch),
         Expand("ExpandPlan"),
         folds_seq,
         # One retry: a single dropped driver command should not fail a fold that already succeeded.
@@ -1424,8 +1460,8 @@ class FoldNode(Node):
         dp("grasp_check", "gripper_pos")  # "gripper_pos" (finger position vs empty close) | "none"
         dp("grasp_check_lift", 0.03)
         dp("grasp_held_margin", 0.05)  # finger-joint units above empty close that count as cloth
-        dp("pinch_calibration", False)  # at start-up, also close on one layer of cloth held by the operator
-        dp("pinch_wait_s", 10.0)  # time to put the cloth between the fingers
+        dp("pinch_calibration", False)  # CalibratePinch: measure the held threshold by pinching the cloth
+        dp("pinch_inset", 0.04)  # m: the calibration pinch is at least this far inside the cloth outline
         dp("pinch_margin_frac", 0.5)  # held threshold = this fraction of (pinch - empty)
         dp("pinch_min_delta", 0.002)  # smaller pinch reading = nothing was held: keep grasp_held_margin
         dp("touch_down", "auto")  # find the arm's real lowest point: "auto" (low surfaces) | "on" | "off"

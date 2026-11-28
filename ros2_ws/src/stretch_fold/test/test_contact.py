@@ -150,29 +150,71 @@ def test_touch_down_without_a_stop_keeps_limits():
     assert r["lift"] == pytest.approx(0.142 - 0.04)
 
 
-def _gripper_task(readings, margin=0.005, pinch=True):
-    it = iter(readings)
-    io = types.SimpleNamespace(gripper=lambda closed: None, gripper_pos=lambda: next(it))
-    log = types.SimpleNamespace(info=lambda *a: None, warn=lambda *a: None)
-    t = types.SimpleNamespace(grasp_check="gripper_pos", io=io, log=log, ev=lambda kind, **d: None,
-                              grasp_held_margin=margin, grip_empty=None, pinch_calibration=pinch, pinch_wait_s=0.0,
-                              pinch_margin_frac=0.5, pinch_min_delta=0.002, view=types.SimpleNamespace(status=""))
-    t.pinch_close = lambda: fold_node.FoldTask.pinch_close(t)
+GRID = ((-0.8, 0.8), (-1.2, 0.0), 0.003)
+
+
+def _pinch_task(pinch_reading=-0.2839, fail=None, margin=0.005, reach_y=-0.62):
+    """FoldTask stand-in for CalibratePinch: a 50 x 60 cm shirt body from y -0.40 (hem) to -1.00;
+    the arm reaches out to y = reach_y."""
+    bev = np.zeros((400, 534), bool)
+    bev[67:267, 183:350] = True  # rows y -1.0 .. -0.4, cols x -0.25 .. +0.25
+    calls = []
+
+    def lower_to(z, **kw):
+        calls.append(("lower_to", round(z, 4)))
+        if fail and ("gripper", True) in calls:  # fail the lift with the cloth pinched
+            raise fold_node.Contact("goal ended status=6 error_code=100", "wrist_extension")
+        return "reached"
+
+    io = types.SimpleNamespace(
+        hold_heading=lambda: None, move_to=lambda p, **kw: calls.append(("move_to", tuple(np.round(p, 3)))),
+        lower_to=lower_to, gripper=lambda closed: calls.append(("gripper", closed)),
+        gripper_pos=lambda: pinch_reading,
+        reachable=lambda p, margin=0.0: p[1] >= reach_y - margin)
+    t = types.SimpleNamespace(
+        pinch_calibration=True, grasp_check="gripper_pos", grip_empty=-0.2936, bev0=bev, grid=GRID,
+        pinch_inset=0.04, pinch_margin_frac=0.5, pinch_min_delta=0.002, grasp_held_margin=margin,
+        table_z=0.0, reach_z_min=0.018, layer_t=0.002, grasp_dz=-0.004, grasp_check_lift=0.03, io=io,
+        view=types.SimpleNamespace(step="", grasp=None, place=None),
+        log=types.SimpleNamespace(info=lambda *a: None, warn=lambda *a: None), events=[], calls=calls)
+    t.ev = lambda kind, **d: t.events.append((kind, d))
+    t.grasp_z = lambda n: fold_node.FoldTask.grasp_z(t, n)
+    t.pinch_point = lambda: fold_node.FoldTask.pinch_point(t)
     return t
 
 
-def test_pinch_calibration_sets_margin_from_cloth():
-    t = _gripper_task([-0.2936, -0.2839])  # empty close, then one layer of white tee (run 160314)
-    fold_node.FoldTask.calibrate_gripper(t)
+def test_pinch_point_is_deep_inside_the_cloth_and_reachable():
+    t = _pinch_task()
+    xy = fold_node.FoldTask.pinch_point(t)
+    assert xy[1] >= -0.62 + 0.02  # within reach, with the 2 cm margin
+    assert -0.25 + 0.04 <= xy[0] <= 0.25 - 0.04 and xy[1] <= -0.40 - 0.04  # >= 4 cm inside the outline
+    t.io.reachable = lambda p, margin=0.0: False
+    assert fold_node.FoldTask.pinch_point(t) is None
+
+
+def test_self_pinch_sets_margin_from_the_cloth():
+    t = _pinch_task(pinch_reading=-0.2839)  # one layer of the white tee (run 160314)
+    fold_node.FoldTask.calibrate_pinch(t)
     assert t.grasp_held_margin == pytest.approx(0.5 * 0.0097)
-    t.io.gripper_pos = lambda: -0.2839  # that grasp now counts as held
+    # pinch at the touch-down height, lift 3 cm to read, lay it back, open, back to hover
+    assert [c for c in t.calls if c[0] == "lower_to"] == [("lower_to", 0.018), ("lower_to", 0.048),
+                                                           ("lower_to", 0.022), ("lower_to", 0.1)]
+    assert [c for c in t.calls if c[0] == "gripper"] == [("gripper", True), ("gripper", False)]
+    t.io.gripper_pos = lambda: -0.2839  # a later grasp reading the same now counts as held
     assert fold_node.FoldTask.holding(t) is True
 
 
-def test_pinch_with_nothing_held_keeps_param_margin():
-    t = _gripper_task([-0.2936, -0.2932], margin=0.005)
-    fold_node.FoldTask.calibrate_gripper(t)
+def test_self_pinch_reading_like_empty_keeps_param_margin():
+    t = _pinch_task(pinch_reading=-0.2932)
+    fold_node.FoldTask.calibrate_pinch(t)
+    assert t.grasp_held_margin == 0.005 and t.events[-1][1]["source"].startswith("param")
+
+
+def test_self_pinch_motion_failure_opens_gripper_and_keeps_going():
+    t = _pinch_task(fail=True)
+    assert fold_node.FoldTask.calibrate_pinch(t) is True
     assert t.grasp_held_margin == 0.005
+    assert ("gripper", False) in t.calls  # never left closed on the shirt
 
 
 def test_grasp_height_never_below_touch_down():

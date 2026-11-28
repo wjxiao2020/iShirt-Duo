@@ -125,10 +125,10 @@ cover it with a cloth, mat or cardboard, ideally darker than the towel. Each cam
 edge is more than 15 cm away and there is room to turn, turns, drives in to 6 cm and turns back.
 Disable with `align_base:=false`.
 
-**At start-up, pinch the shirt into the gripper.** After its empty close, the gripper opens and
-waits 10 s (`pinch_wait_s`). Hold one layer of the shirt between the fingers, keeping your own
-fingers clear. It closes on the cloth and sets the "holding cloth" threshold from that reading.
-Skip with `pinch_calibration:=false`; it then uses `grasp_held_margin` (0.005).
+**Before the first fold**, `CalibratePinch` pinches the shirt at least 4 cm inside its outline,
+lifts it 3 cm, reads the fingers and puts it back. That reading sets the "holding cloth"
+threshold for the grasp check, for this gripper and this shirt. If the pinch fails, it falls back
+to `grasp_held_margin` (0.005). Disable with `pinch_calibration:=false`.
 
 **On the floor** (`table_source:=param table_z:=0`), `TouchDown` steps the retracted arm down until
 it stops, and grasps never go below that point. This covers a bin on the mast, thick carpet or an
