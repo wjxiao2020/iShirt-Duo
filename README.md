@@ -128,11 +128,11 @@ cover it with a cloth, mat or cardboard, ideally darker than the towel. Each cam
 edge is more than 15 cm away and there is room to turn, turns, drives in to 6 cm and turns back.
 Disable with `align_base:=false`.
 
-**Grasp check.** After each pinch the gripper lifts 5 cm, and the grasp counts as held only if all
-three agree:
-- the fingers stopped before fully closed (the first held grasp of the run sets this
+**Grasp check.** After each pinch the gripper lifts 5 cm and closes again (the gripper eases its
+squeeze off after a pinch, so a pinch of carpet that stays behind would otherwise leave the fingers
+open). The grasp counts as held only if both agree:
+- the fingers stop before fully closed (the first held grasp of the run sets this
   threshold for the shirt and gripper in use; `pinch_calibration:=false` uses `grasp_held_margin`);
-- the finger reading didn't drop during the lift (a pinch of carpet stays behind);
 - the gripper camera sees cloth hanging from the fingertips (`grasp_vision:=require`; `log` only
   records it, `none` turns it off). Each check saves `gripcam_*.png` (red: hanging cloth).
 

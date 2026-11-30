@@ -742,18 +742,15 @@ class FoldTask:
         self.last_obs = None
         self.grasp_miss_m = p("grasp_miss_m")
         self.observe_every_step = p("observe_every_step")
-        # Post-lift grasp check: after closing, lift grasp_check_lift and compare the finger
-        # position with the empty-close position measured at start-up (calibrate_gripper).
+        # Post-lift grasp check: after closing, lift grasp_check_lift, close again and compare the
+        # finger position with the empty-close position measured at start-up (calibrate_gripper).
         self.grasp_check = p("grasp_check")
         self.grasp_check_lift = p("grasp_check_lift")
         self.grasp_held_margin = p("grasp_held_margin")
         self.grip_empty = None
-        # Grasp-check threshold from the first held grasp (see holding()), lift-stability check and
-        # gripper-camera vote.
+        # Grasp-check threshold from the first held grasp (see holding()) and gripper-camera vote.
         self.pinch_calibration, self.margin_calibrated = p("pinch_calibration"), False
         self.pinch_margin_frac, self.pinch_min_delta = p("pinch_margin_frac"), p("pinch_min_delta")
-        self.grasp_stable_check = p("grasp_stable_check")
-        self.grasp_stable_frac, self.grasp_stable_abs = p("grasp_stable_frac"), p("grasp_stable_abs")
         self.grasp_vision = p("grasp_vision")
         self.vision_radius, self.vision_min_area_cm2 = p("vision_radius"), p("vision_min_area_cm2")
         self.last_grasp_reason = None
@@ -928,45 +925,39 @@ class FoldTask:
         z = self.table_z + 0.004 + (n_grasp - 1) * self.layer_t + self.grasp_dz
         return z if self.reach_z_min is None else max(z, self.reach_z_min)
 
-    def holding(self, label="", q_grasp=None):
+    def holding(self, label=""):
         """Post-lift grasp check, after closing at the surface and lifting grasp_check_lift.
         True/False, None if the check is off or uncalibrated; the reason for False is left in
-        self.last_grasp_reason. All three must agree:
+        self.last_grasp_reason. Both must agree:
 
-        fingers  the fingers stop more than the threshold short of the empty close. Before the
+        fingers  closed again after the lift, the fingers stop more than the threshold short of the
+                 empty close. The SG3 gripper's overload sentry eases the goal open once a squeeze
+                 stalls, so without the second close a pinch of carpet or cloth that slid out during the
+                 lift leaves the fingers where they were. The second close and the reading follow the
+                 same sequence as calibrate_gripper, so both readings see the same backoff. Before the
                  first held grasp the threshold is pinch_min_delta (4x the empty-close noise); with
                  pinch_calibration the first held grasp then sets it to pinch_margin_frac of its own
                  reading. A thin tee reads only ~0.0097 rad (3.3 mm of jaw) above empty.
-        stable   (grasp_stable_check) the reading after the lift is about the reading at the surface
-                 (q_grasp): whatever the fingers closed on came up with them. A pinch of carpet cannot,
-                 nor can cloth sliding out, and either one drops the reading.
         vision   (grasp_vision:=require) the gripper camera sees cloth hanging between the fingertips and
                  the surface (grasp_vision.tent_area). No usable image: decided without it."""
         self.last_grasp_reason = None
         if self.grasp_check != "gripper_pos" or self.grip_empty is None:
             return None
+        self.io.gripper(True)
         q = self.io.gripper_pos()
         calibrating = self.pinch_calibration and not self.margin_calibrated
         thr = self.pinch_min_delta if calibrating else self.grasp_held_margin
         delta = q - self.grip_empty
         fingers = delta > thr
-        drop = tol = None
-        stable = True
-        if self.grasp_stable_check and q_grasp is not None:
-            drop = q_grasp - q
-            tol = max(self.grasp_stable_abs, self.grasp_stable_frac * (q_grasp - self.grip_empty))
-            stable = drop <= tol
         vision, vis = (None, {})
-        if self.grasp_vision != "none" and fingers and stable:  # only worth a look if the fingers say held
+        if self.grasp_vision != "none" and fingers:  # only worth a look if the fingers say held
             vision, vis = self.gripper_vision(label)
-        held = fingers and stable and not (self.grasp_vision == "require" and vision is False)
-        reason = None if held else ("empty" if not fingers else "changed_after_lift" if not stable else "vision_empty")
+        held = fingers and not (self.grasp_vision == "require" and vision is False)
+        reason = None if held else ("empty" if not fingers else "vision_empty")
         self.last_grasp_reason = reason
-        self.ev("grasp_check", step=label, finger=q, at_surface=q_grasp, empty=self.grip_empty, margin=thr,
-                fingers=fingers, stable=stable, drop=drop, tol=tol, vision=vision, vision_info=vis, held=held,
-                reason=reason, calibrating=calibrating)
+        self.ev("grasp_check", step=label, finger=q, empty=self.grip_empty, margin=thr,
+                fingers=fingers, vision=vision, vision_info=vis, held=held, reason=reason, calibrating=calibrating)
         self.log.info(f"grasp check {label}: finger {q:.4f} vs empty {self.grip_empty:.4f} (thr {thr:.4f})"
-                      + ("" if drop is None else f", dropped {drop:+.4f} after lift (tol {tol:.4f})")
                       + ("" if vision is None else f", gripper camera {vis.get('area_cm2', 0):.1f} cm2 hanging")
                       + f" -> {'HELD' if held else 'EMPTY (' + reason + ')'}")
         if held and calibrating:
@@ -1197,11 +1188,9 @@ class FoldTask:
                               "t": round(time.time() - self.t0, 1)})
         try:
             if self.grasp_check != "none":
-                # Finger reading still at the surface (what the pinch closed on), then a straight
-                # lift and the check: did that come up with the gripper?
-                q_grasp = io.gripper_pos() if self.grasp_check == "gripper_pos" and self.grasp_stable_check else None
+                # Straight lift, then the check: did what the pinch closed on come up with the gripper?
                 io.lower_to(z_grasp + self.grasp_check_lift)
-                if self.holding(label, q_grasp=q_grasp) is False:
+                if self.holding(label) is False:
                     reason = self.last_grasp_reason or "empty"
                     self.grasp_failures.append({"step": label, "post_lift": True, "reason": reason})
                     self.ev("grasp_failure", step=label, reason=f"{reason}_after_lift" if reason == "empty" else reason)
@@ -1491,9 +1480,6 @@ class FoldNode(Node):
         dp("pinch_calibration", False)  # the first held grasp sets the threshold (else grasp_held_margin)
         dp("pinch_margin_frac", 0.5)  # calibrated threshold = this fraction of the first held grasp's reading
         dp("pinch_min_delta", 0.002)  # rad: threshold before calibration, and the floor after it
-        dp("grasp_stable_check", False)  # after the lift the finger reading must match the one at the surface
-        dp("grasp_stable_frac", 0.3)  # allowed drop: this fraction of (reading at the surface - empty) ...
-        dp("grasp_stable_abs", 0.001)  # ... but at least this (rad; empty-close noise is ~0.0005)
         dp("grasp_vision", "none")  # gripper camera: "require" (must see cloth hanging) | "log" (record only) | "none"
         dp("gripper_depth_topic", "/gripper_camera/depth/image_rect_raw")
         dp("gripper_depth_info_topic", "/gripper_camera/depth/camera_info")

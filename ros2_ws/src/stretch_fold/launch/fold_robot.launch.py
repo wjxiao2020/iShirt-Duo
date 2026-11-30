@@ -50,16 +50,14 @@ ARGS = {
     "traj": "flat",
     "height_ratio": "1.0",
     "grasp_check": "gripper_pos",
-    # Grasp check after closing at the surface and lifting grasp_check_lift: held if
+    # Grasp check after closing at the surface, lifting grasp_check_lift and closing again: held if
     #  - the fingers stop short of the empty close by more than the threshold. pinch_calibration: the
     #    first held grasp sets it (half its reading; 0.002 rad until then). Else grasp_held_margin.
-    #  - grasp_stable_check: the reading did not drop during the lift (a pinch of carpet stays behind).
     #  - grasp_vision:=require: the gripper camera sees cloth hanging from the fingertips (no camera
     #    images: the fingers decide). log = record only, none = off.
     "pinch_calibration": "true",
     "grasp_held_margin": "0.005",
     "grasp_check_lift": "0.05",
-    "grasp_stable_check": "true",
     "grasp_vision": "require",
     "gripper_camera": "true",  # start the D405 here (unless grasp_vision:=none); false if you run it yourself
     # Low surfaces (the floor): step the retracted arm down until it stops and never command the lift
@@ -104,7 +102,7 @@ def _setup(context):
         "height_ratio": float(lc("height_ratio")), "grasp_check": lc("grasp_check"),
         "grasp_held_margin": float(lc("grasp_held_margin")), "out_dir": str(out), "record": True,
         "pinch_calibration": lc("pinch_calibration") == "true", "grasp_check_lift": float(lc("grasp_check_lift")),
-        "grasp_stable_check": lc("grasp_stable_check") == "true", "grasp_vision": lc("grasp_vision"),
+        "grasp_vision": lc("grasp_vision"),
         "touch_down": lc("touch_down"),
         "meta_shirt": lc("shirt"), "meta_surface": lc("surface"), "meta_operator": lc("operator"),
         "meta_notes": lc("notes"),

@@ -154,14 +154,21 @@ EMPTY = -0.2936  # empty close on stretch-se3-3134
 TEE = -0.2839  # one bite of the white tee after the lift
 
 
-def _check_task(readings, vision=None, calibrate=True, stable=True, vision_mode="require", margin=0.005):
-    """FoldTask stand-in for holding(): `readings` are the post-lift finger readings, one per call."""
+def _check_task(readings, vision=None, calibrate=True, vision_mode="require", margin=0.005):
+    """FoldTask stand-in for holding(): `readings` are the finger readings after the post-lift close,
+    one per call. io.calls records the gripper commands and readings in order."""
     it = iter(readings)
-    io = types.SimpleNamespace(gripper_pos=lambda: next(it))
+    calls = []
+
+    def gripper_pos():
+        calls.append("read")
+        return next(it)
+
+    io = types.SimpleNamespace(gripper=lambda closed: calls.append("close" if closed else "open"),
+                               gripper_pos=gripper_pos, calls=calls)
     t = types.SimpleNamespace(
         grasp_check="gripper_pos", grip_empty=EMPTY, grasp_held_margin=margin, pinch_calibration=calibrate,
-        margin_calibrated=False, pinch_margin_frac=0.5, pinch_min_delta=0.002, grasp_stable_check=stable,
-        grasp_stable_frac=0.3, grasp_stable_abs=0.001, grasp_vision=vision_mode, io=io,
+        margin_calibrated=False, pinch_margin_frac=0.5, pinch_min_delta=0.002, grasp_vision=vision_mode, io=io,
         log=types.SimpleNamespace(info=lambda *a: None, warn=lambda *a, **k: None), events=[])
     t.ev = lambda kind, **d: t.events.append((kind, d))
     t.vision_calls = 0
@@ -176,37 +183,37 @@ def _check_task(readings, vision=None, calibrate=True, stable=True, vision_mode=
 
 def test_first_held_grasp_sets_the_threshold():
     t = _check_task([TEE, TEE], vision=True)
-    assert fold_node.FoldTask.holding(t, "3/7 hem", q_grasp=TEE) is True  # judged against the 0.002 floor
+    assert fold_node.FoldTask.holding(t, "3/7 hem") is True  # judged against the 0.002 floor
     assert t.margin_calibrated and t.grasp_held_margin == pytest.approx(0.5 * (TEE - EMPTY))
-    assert fold_node.FoldTask.holding(t, "5/7 hem", q_grasp=TEE) is True  # same bite passes the new threshold
-    assert fold_node.FoldTask.holding(_check_task([EMPTY + 0.0003], vision=True), q_grasp=EMPTY + 0.0004) is False
+    assert fold_node.FoldTask.holding(t, "5/7 hem") is True  # same bite passes the new threshold
+    assert fold_node.FoldTask.holding(_check_task([EMPTY + 0.0003], vision=True)) is False
 
 
 def test_threads_only_bite_does_not_calibrate():
     # Fingers barely past the 0.002 floor, but the gripper camera sees nothing hanging: not held,
     # and that bite must not set a too-low threshold for the rest of the run.
     t = _check_task([EMPTY + 0.003], vision=False)
-    assert fold_node.FoldTask.holding(t, q_grasp=EMPTY + 0.003) is False
+    assert fold_node.FoldTask.holding(t) is False
     assert t.last_grasp_reason == "vision_empty" and not t.margin_calibrated
 
 
-def test_reading_that_drops_during_the_lift_is_a_miss():
-    # Closed on cloth + carpet at the surface (reads thick), only the shirt or nothing came up.
-    t = _check_task([TEE], vision=True)
-    assert fold_node.FoldTask.holding(t, q_grasp=TEE + 0.010) is False
-    assert t.last_grasp_reason == "changed_after_lift" and t.vision_calls == 0
-    t = _check_task([TEE], vision=True)
-    assert fold_node.FoldTask.holding(t, q_grasp=TEE + 0.002) is True  # small sag while lifting is fine
+def test_fingers_close_again_before_the_reading():
+    # The gripper eases its squeeze off after a stall, so the reading must follow a fresh close:
+    # a pinch of carpet that stayed behind then reads as the empty close.
+    t = _check_task([EMPTY + 0.0003], vision=True)
+    assert fold_node.FoldTask.holding(t) is False
+    assert t.io.calls == ["close", "read"]
+    assert t.last_grasp_reason == "empty" and t.vision_calls == 0 and not t.margin_calibrated
 
 
 def test_no_gripper_camera_falls_back_to_the_fingers():
     t = _check_task([TEE], vision=None)
-    assert fold_node.FoldTask.holding(t, q_grasp=TEE) is True and t.margin_calibrated
+    assert fold_node.FoldTask.holding(t) is True and t.margin_calibrated
 
 
 def test_vision_log_mode_records_but_does_not_decide():
     t = _check_task([TEE], vision=False, vision_mode="log")
-    assert fold_node.FoldTask.holding(t, q_grasp=TEE) is True
+    assert fold_node.FoldTask.holding(t) is True
     assert t.events[0][1]["vision"] is False
 
 
