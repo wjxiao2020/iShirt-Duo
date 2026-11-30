@@ -5,6 +5,10 @@
     ros2 launch stretch_fold fold_robot.launch.py \\
         shirt:="red tee S" surface:="black EVA mat" operator:=sean notes:="nail tips v1"
 
+This launch also starts the gripper camera (D405, stretch_core d405_basic.launch.py) for the grasp
+check, and stops it when the fold ends. Already running it yourself? Add gripper_camera:=false:
+two drivers cannot open the same camera.
+
 The table height is measured with the head depth camera at start-up (MeasureTable). If that
 fails at a demo, bypass it with a tape-measured height: table_source:=param table_z:=0.74
 
@@ -46,15 +50,21 @@ ARGS = {
     "traj": "flat",
     "height_ratio": "1.0",
     "grasp_check": "gripper_pos",
-    # Held threshold above the empty close. pinch_calibration measures it every run, no operator: after
-    # Plan the robot pinches the shirt >= 4 cm inside its outline, lifts 3 cm, reads the fingers, puts it
-    # back and uses half the difference. grasp_held_margin is the fallback if that pinch fails: 0.005,
-    # since a thin tee read only ~0.01 above empty (runs 20261124-160314/-160708).
+    # Grasp check after closing at the surface and lifting grasp_check_lift: held if
+    #  - the fingers stop short of the empty close by more than the threshold. pinch_calibration: the
+    #    first held grasp sets it (half its reading; 0.002 rad until then). Else grasp_held_margin.
+    #  - grasp_stable_check: the reading did not drop during the lift (a pinch of carpet stays behind).
+    #  - grasp_vision:=require: the gripper camera sees cloth hanging from the fingertips (no camera
+    #    images: the fingers decide). log = record only, none = off.
     "pinch_calibration": "true",
     "grasp_held_margin": "0.005",
+    "grasp_check_lift": "0.05",
+    "grasp_stable_check": "true",
+    "grasp_vision": "require",
+    "gripper_camera": "true",  # start the D405 here (unless grasp_vision:=none); false if you run it yourself
     # Low surfaces (the floor): step the retracted arm down until it stops and never command the lift
     # below that. A bin at the foot of the mast or thick carpet stops it above where the URDF puts the
-    # floor, and going lower trips "joint_lift contact detected". auto | on | off
+    # floor, and going lower trips "joint_lift contact detected". auto | always | never
     "touch_down": "auto",
     # recording
     "runs_dir": "~/stretch_fold_runs",
@@ -69,6 +79,20 @@ ARGS = {
 }
 
 
+def _gripper_camera():
+    """stretch_core's D405 launch (topics /gripper_camera/...). Missing package: warn, fold without it."""
+    import os
+
+    from ament_index_python.packages import PackageNotFoundError, get_package_share_directory
+    from launch.actions import IncludeLaunchDescription, LogInfo
+    from launch.launch_description_sources import PythonLaunchDescriptionSource
+    try:
+        path = os.path.join(get_package_share_directory("stretch_core"), "launch", "d405_basic.launch.py")
+    except PackageNotFoundError:
+        return LogInfo(msg="[stretch_fold] stretch_core not found: no gripper camera, the grasp check uses the fingers")
+    return IncludeLaunchDescription(PythonLaunchDescriptionSource(path))
+
+
 def _setup(context):
     lc = lambda n: LaunchConfiguration(n).perform(context)
     out = new_run_dir(lc("runs_dir"), lc("tag"))
@@ -79,7 +103,8 @@ def _setup(context):
         "aim_looks": lc("aim_looks") == "true", "look_mode": lc("look_mode"), "use_fixer": lc("use_fixer") == "true", "traj": lc("traj"),
         "height_ratio": float(lc("height_ratio")), "grasp_check": lc("grasp_check"),
         "grasp_held_margin": float(lc("grasp_held_margin")), "out_dir": str(out), "record": True,
-        "pinch_calibration": lc("pinch_calibration") == "true",
+        "pinch_calibration": lc("pinch_calibration") == "true", "grasp_check_lift": float(lc("grasp_check_lift")),
+        "grasp_stable_check": lc("grasp_stable_check") == "true", "grasp_vision": lc("grasp_vision"),
         "touch_down": lc("touch_down"),
         "meta_shirt": lc("shirt"), "meta_surface": lc("surface"), "meta_operator": lc("operator"),
         "meta_notes": lc("notes"),
@@ -100,6 +125,8 @@ def _setup(context):
             actions.append(Node(package="stretch_fold", executable="viewer", name="fold_viewer", output="log"))
         else:
             print("[stretch_fold] viewer:=true but no DISPLAY; view /stretch_fold/view with rqt_image_view instead")
+    if lc("gripper_camera") == "true" and lc("grasp_vision") != "none":
+        actions.append(_gripper_camera())
     if lc("record_bag") == "true":
         actions.insert(0, bag_process(out, camera=lc("record_camera") == "true"))
     print(f"[stretch_fold] recording this run to {out}")

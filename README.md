@@ -107,6 +107,9 @@ ros2 launch stretch_core d435i_high_resolution.launch.py           # 2: head cam
 ros2 launch stretch_fold fold_robot.launch.py shirt:="red tee S" operator:=<name>   # 3: fold
 ```
 
+The fold launch also starts the gripper camera (D405) for the grasp check. If you already run it
+yourself (`stretch_core d405_basic.launch.py`), add `gripper_camera:=false`.
+
 `broadcast_odom_tf:=True` is required: the fold node plans in the `odom` frame, which starts where
 the driver was launched, so restart the driver after re-parking. Quit any gamepad/teleop program
 first; only one process can drive the robot.
@@ -125,15 +128,20 @@ cover it with a cloth, mat or cardboard, ideally darker than the towel. Each cam
 edge is more than 15 cm away and there is room to turn, turns, drives in to 6 cm and turns back.
 Disable with `align_base:=false`.
 
-**Before the first fold**, `CalibratePinch` pinches the shirt at least 4 cm inside its outline,
-lifts it 3 cm, reads the fingers and puts it back. That reading sets the "holding cloth"
-threshold for the grasp check, for this gripper and this shirt. If the pinch fails, it falls back
-to `grasp_held_margin` (0.005). Disable with `pinch_calibration:=false`.
+**Grasp check.** After each pinch the gripper lifts 5 cm, and the grasp counts as held only if all
+three agree:
+- the fingers stopped before fully closed (the first held grasp of the run sets this
+  threshold for the shirt and gripper in use; `pinch_calibration:=false` uses `grasp_held_margin`);
+- the finger reading didn't drop during the lift (a pinch of carpet stays behind);
+- the gripper camera sees cloth hanging from the fingertips (`grasp_vision:=require`; `log` only
+  records it, `none` turns it off). Each check saves `gripcam_*.png` (red: hanging cloth).
+
+Otherwise the gripper lets go and the step retries.
 
 **On the floor** (`table_source:=param table_z:=0`), `TouchDown` steps the retracted arm down until
 it stops, and grasps never go below that point. This covers a bin on the mast, thick carpet or an
 uncalibrated URDF on whichever robot you get. Keep the floor under the retracted gripper clear.
-Disable with `touch_down:=off`.
+Disable with `touch_down:=never`.
 
 Each run is recorded to `~/stretch_fold_runs/<timestamp>/`. Afterwards, label it, then copy it
 to your laptop to review offline:

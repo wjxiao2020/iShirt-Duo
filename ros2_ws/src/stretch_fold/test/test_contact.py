@@ -1,7 +1,7 @@
 """Lift contact handling, touch-down, pinch calibration: robot-independent behaviour without a driver.
 
 The driver is faked at StretchIO._execute (one goal -> ok/status/error_code/error_string/seconds),
-with the joint failure patterns seen on the robot (runs 20261124-154843 ... -164135).
+with the joint failure patterns seen on the robot.
 """
 
 import types
@@ -65,7 +65,7 @@ def test_contact_joint_parses_driver_message():
 
 
 def test_stale_flag_on_raise_is_resent():
-    # 155633: the first raise of a run failed in 0.02 s with the lift unmoved; the re-send worked.
+    # The first raise of a run fails in 0.02 s with the lift unmoved; the re-send works.
     lift = Lift(q=0.142)
     io = _io(lift, [CONTACT, CONTACT, OK])
     io.send({"joint_lift": 0.98})
@@ -82,7 +82,7 @@ def test_stale_flag_on_raise_gives_up_after_retries():
 
 
 def test_real_contact_going_down_raises_without_retry():
-    # 154843: lowering to the grasp, the lift moved for 0.49 s and stopped on the bin/carpet.
+    # Lowering to the grasp, the lift moves for 0.49 s and stops on the bin/carpet.
     lift = Lift(q=0.24, stop=0.158, dt=0.49)
     io = _io(lift)
     with pytest.raises(fold_node.Contact):
@@ -150,71 +150,64 @@ def test_touch_down_without_a_stop_keeps_limits():
     assert r["lift"] == pytest.approx(0.142 - 0.04)
 
 
-GRID = ((-0.8, 0.8), (-1.2, 0.0), 0.003)
+EMPTY = -0.2936  # empty close on stretch-se3-3134
+TEE = -0.2839  # one bite of the white tee after the lift
 
 
-def _pinch_task(pinch_reading=-0.2839, fail=None, margin=0.005, reach_y=-0.62):
-    """FoldTask stand-in for CalibratePinch: a 50 x 60 cm shirt body from y -0.40 (hem) to -1.00;
-    the arm reaches out to y = reach_y."""
-    bev = np.zeros((400, 534), bool)
-    bev[67:267, 183:350] = True  # rows y -1.0 .. -0.4, cols x -0.25 .. +0.25
-    calls = []
-
-    def lower_to(z, **kw):
-        calls.append(("lower_to", round(z, 4)))
-        if fail and ("gripper", True) in calls:  # fail the lift with the cloth pinched
-            raise fold_node.Contact("goal ended status=6 error_code=100", "wrist_extension")
-        return "reached"
-
-    io = types.SimpleNamespace(
-        hold_heading=lambda: None, move_to=lambda p, **kw: calls.append(("move_to", tuple(np.round(p, 3)))),
-        lower_to=lower_to, gripper=lambda closed: calls.append(("gripper", closed)),
-        gripper_pos=lambda: pinch_reading,
-        reachable=lambda p, margin=0.0: p[1] >= reach_y - margin)
+def _check_task(readings, vision=None, calibrate=True, stable=True, vision_mode="require", margin=0.005):
+    """FoldTask stand-in for holding(): `readings` are the post-lift finger readings, one per call."""
+    it = iter(readings)
+    io = types.SimpleNamespace(gripper_pos=lambda: next(it))
     t = types.SimpleNamespace(
-        pinch_calibration=True, grasp_check="gripper_pos", grip_empty=-0.2936, bev0=bev, grid=GRID,
-        pinch_inset=0.04, pinch_margin_frac=0.5, pinch_min_delta=0.002, grasp_held_margin=margin,
-        table_z=0.0, reach_z_min=0.018, layer_t=0.002, grasp_dz=-0.004, grasp_check_lift=0.03, io=io,
-        view=types.SimpleNamespace(step="", grasp=None, place=None),
-        log=types.SimpleNamespace(info=lambda *a: None, warn=lambda *a: None), events=[], calls=calls)
+        grasp_check="gripper_pos", grip_empty=EMPTY, grasp_held_margin=margin, pinch_calibration=calibrate,
+        margin_calibrated=False, pinch_margin_frac=0.5, pinch_min_delta=0.002, grasp_stable_check=stable,
+        grasp_stable_frac=0.3, grasp_stable_abs=0.001, grasp_vision=vision_mode, io=io,
+        log=types.SimpleNamespace(info=lambda *a: None, warn=lambda *a, **k: None), events=[])
     t.ev = lambda kind, **d: t.events.append((kind, d))
-    t.grasp_z = lambda n: fold_node.FoldTask.grasp_z(t, n)
-    t.pinch_point = lambda: fold_node.FoldTask.pinch_point(t)
+    t.vision_calls = 0
+
+    def gripper_vision(label):
+        t.vision_calls += 1
+        return vision, {"area_cm2": 3.0 if vision else 0.0}
+
+    t.gripper_vision = gripper_vision
     return t
 
 
-def test_pinch_point_is_deep_inside_the_cloth_and_reachable():
-    t = _pinch_task()
-    xy = fold_node.FoldTask.pinch_point(t)
-    assert xy[1] >= -0.62 + 0.02  # within reach, with the 2 cm margin
-    assert -0.25 + 0.04 <= xy[0] <= 0.25 - 0.04 and xy[1] <= -0.40 - 0.04  # >= 4 cm inside the outline
-    t.io.reachable = lambda p, margin=0.0: False
-    assert fold_node.FoldTask.pinch_point(t) is None
+def test_first_held_grasp_sets_the_threshold():
+    t = _check_task([TEE, TEE], vision=True)
+    assert fold_node.FoldTask.holding(t, "3/7 hem", q_grasp=TEE) is True  # judged against the 0.002 floor
+    assert t.margin_calibrated and t.grasp_held_margin == pytest.approx(0.5 * (TEE - EMPTY))
+    assert fold_node.FoldTask.holding(t, "5/7 hem", q_grasp=TEE) is True  # same bite passes the new threshold
+    assert fold_node.FoldTask.holding(_check_task([EMPTY + 0.0003], vision=True), q_grasp=EMPTY + 0.0004) is False
 
 
-def test_self_pinch_sets_margin_from_the_cloth():
-    t = _pinch_task(pinch_reading=-0.2839)  # one layer of the white tee (run 160314)
-    fold_node.FoldTask.calibrate_pinch(t)
-    assert t.grasp_held_margin == pytest.approx(0.5 * 0.0097)
-    # pinch at the touch-down height, lift 3 cm to read, lay it back, open, back to hover
-    assert [c for c in t.calls if c[0] == "lower_to"] == [("lower_to", 0.018), ("lower_to", 0.048),
-                                                           ("lower_to", 0.022), ("lower_to", 0.1)]
-    assert [c for c in t.calls if c[0] == "gripper"] == [("gripper", True), ("gripper", False)]
-    t.io.gripper_pos = lambda: -0.2839  # a later grasp reading the same now counts as held
-    assert fold_node.FoldTask.holding(t) is True
+def test_threads_only_bite_does_not_calibrate():
+    # Fingers barely past the 0.002 floor, but the gripper camera sees nothing hanging: not held,
+    # and that bite must not set a too-low threshold for the rest of the run.
+    t = _check_task([EMPTY + 0.003], vision=False)
+    assert fold_node.FoldTask.holding(t, q_grasp=EMPTY + 0.003) is False
+    assert t.last_grasp_reason == "vision_empty" and not t.margin_calibrated
 
 
-def test_self_pinch_reading_like_empty_keeps_param_margin():
-    t = _pinch_task(pinch_reading=-0.2932)
-    fold_node.FoldTask.calibrate_pinch(t)
-    assert t.grasp_held_margin == 0.005 and t.events[-1][1]["source"].startswith("param")
+def test_reading_that_drops_during_the_lift_is_a_miss():
+    # Closed on cloth + carpet at the surface (reads thick), only the shirt or nothing came up.
+    t = _check_task([TEE], vision=True)
+    assert fold_node.FoldTask.holding(t, q_grasp=TEE + 0.010) is False
+    assert t.last_grasp_reason == "changed_after_lift" and t.vision_calls == 0
+    t = _check_task([TEE], vision=True)
+    assert fold_node.FoldTask.holding(t, q_grasp=TEE + 0.002) is True  # small sag while lifting is fine
 
 
-def test_self_pinch_motion_failure_opens_gripper_and_keeps_going():
-    t = _pinch_task(fail=True)
-    assert fold_node.FoldTask.calibrate_pinch(t) is True
-    assert t.grasp_held_margin == 0.005
-    assert ("gripper", False) in t.calls  # never left closed on the shirt
+def test_no_gripper_camera_falls_back_to_the_fingers():
+    t = _check_task([TEE], vision=None)
+    assert fold_node.FoldTask.holding(t, q_grasp=TEE) is True and t.margin_calibrated
+
+
+def test_vision_log_mode_records_but_does_not_decide():
+    t = _check_task([TEE], vision=False, vision_mode="log")
+    assert fold_node.FoldTask.holding(t, q_grasp=TEE) is True
+    assert t.events[0][1]["vision"] is False
 
 
 def test_grasp_height_never_below_touch_down():

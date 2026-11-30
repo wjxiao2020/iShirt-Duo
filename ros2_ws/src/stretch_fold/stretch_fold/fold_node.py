@@ -21,7 +21,6 @@ Tree:
     TouchDown                low surfaces: lower the arm until it stops -> lowest lift / grasp height
     Retry(Perceive)          two head looks -> fused table-plane mask -> landmarks
     Plan                     landmarks -> 7 pick-place steps over 5 fold lines
-    CalibratePinch           pinch the cloth well inside its outline -> held threshold for the grasp check
     Folds (sequence)
       <step k> (sequence): CheckReach, Retry(PickPlace), Verify
     FinalInspect
@@ -58,6 +57,7 @@ from tf2_ros import Buffer, TransformListener
 from trajectory_msgs.msg import JointTrajectoryPoint
 
 from stretch_fold import geometry as G
+from stretch_fold import grasp_vision as GV
 from stretch_fold import view as V
 from stretch_fold import runlog as RL
 from stretch_fold import repo_root, use_fold_lib
@@ -147,6 +147,13 @@ class StretchIO:
         if self.want_aligned_depth:
             node.create_subscription(Image, p("aligned_depth_topic").value, self._on_adepth, qos_profile_sensor_data,
                                      callback_group=cbg)
+        self._gdepth: Image | None = None  # gripper camera (D405) depth, for the grasp check
+        self._gdepth_info: CameraInfo | None = None
+        if p("grasp_vision").value != "none":
+            node.create_subscription(Image, p("gripper_depth_topic").value, lambda m: setattr(self, "_gdepth", m),
+                                     qos_profile_sensor_data, callback_group=cbg)
+            node.create_subscription(CameraInfo, p("gripper_depth_info_topic").value,
+                                     lambda m: setattr(self, "_gdepth_info", m), qos_profile_sensor_data, callback_group=cbg)
 
     def _on_js(self, m):
         self._js, self._js_wall = m, time.time()
@@ -270,8 +277,8 @@ class StretchIO:
                 break
             # The driver checks the lift's guarded-contact flag right after queuing the new move,
             # so a flag left over from an earlier contact (even one in a previous run) fails the
-            # next lift goal within ~0.02 s without moving it. Re-sending a moment later works
-            # (robot runs 20261124-154843, -155633). A goal that moved before stopping hit
+            # next lift goal within ~0.02 s without moving it. Re-sending a moment later works.
+            # A goal that moved before stopping hit
             # something real: raise it to the caller (lower_to treats it as touching down).
             lift1 = self._lift_now()
             stale = dt < self.STALE_CONTACT_S and lift1 is not None and abs(lift1 - lift0) < 0.002
@@ -635,22 +642,28 @@ class StretchIO:
         """Depth image (metres, float) taken after the robot came to rest, its K, and the depth
         camera pose (R, t) in the plan frame at the image stamp. Accepts the real D435i's 16UC1
         (millimetres) and the sim driver's 32FC1 (metres)."""
+        return self._fresh_depth(lambda: (self._depth, self._depth_info), timeout, fresh,
+                                 "no fresh depth image (is the depth stream on? see depth_topic)")
+
+    def capture_gripper_depth(self, timeout=3.0, fresh=2):
+        """Gripper camera (D405) depth in metres, its K, and the camera pose in the plan frame."""
+        return self._fresh_depth(lambda: (self._gdepth, self._gdepth_info), timeout, fresh,
+                                 "no fresh gripper camera depth (ros2 launch stretch_core d405_basic.launch.py)")
+
+    def _fresh_depth(self, get, timeout, fresh, err):
         t_still = self.node.get_clock().now() + Duration(seconds=0.3)
         t0, seen, last = time.time(), 0, None
         while time.time() - t0 < timeout:
-            img, info = self._depth, self._depth_info
+            img, info = get()
             if img is not None and info is not None and img is not last and Time.from_msg(img.header.stamp) > t_still:
                 last, seen = img, seen + 1
                 if seen >= fresh:
-                    depth = self.bridge.imgmsg_to_cv2(img, desired_encoding="passthrough").astype(float)
-                    if img.encoding in ("16UC1", "mono16"):
-                        depth *= 0.001
-                    depth[~np.isfinite(depth) | (depth <= 0)] = np.nan
+                    depth = self._depth_m(img)
                     K = np.array(info.k, float).reshape(3, 3)
                     R, t = self.lookup(self.plan_frame, img.header.frame_id, Time.from_msg(img.header.stamp))
                     return depth, K, R, t
             time.sleep(0.05)
-        raise MotionError("no fresh depth image (is the depth stream on? see depth_topic)")
+        raise MotionError(err)
 
     def capture(self, timeout=30.0, fresh=2):
         """Image taken after the robot came to rest (the `fresh`-th new frame after a short
@@ -735,13 +748,23 @@ class FoldTask:
         self.grasp_check_lift = p("grasp_check_lift")
         self.grasp_held_margin = p("grasp_held_margin")
         self.grip_empty = None
-        # Pinch calibration (CalibratePinch): after Plan the robot pinches the cloth well inside its
-        # outline and the held threshold becomes a fraction of that finger reading.
-        self.pinch_calibration, self.pinch_inset = p("pinch_calibration"), p("pinch_inset")
+        # Grasp-check threshold from the first held grasp (see holding()), lift-stability check and
+        # gripper-camera vote.
+        self.pinch_calibration, self.margin_calibrated = p("pinch_calibration"), False
         self.pinch_margin_frac, self.pinch_min_delta = p("pinch_margin_frac"), p("pinch_min_delta")
-        # TouchDown: "auto" (low surfaces) | "on" | "off"; reach_z_min = lowest grasp-centre z found.
+        self.grasp_stable_check = p("grasp_stable_check")
+        self.grasp_stable_frac, self.grasp_stable_abs = p("grasp_stable_frac"), p("grasp_stable_abs")
+        self.grasp_vision = p("grasp_vision")
+        self.vision_radius, self.vision_min_area_cm2 = p("vision_radius"), p("vision_min_area_cm2")
+        self.last_grasp_reason = None
+        # TouchDown: "auto" (low surfaces) | "always" | "never"; reach_z_min = lowest grasp-centre z found.
         self.touch_down_mode, self.touch_down_clear = p("touch_down"), p("touch_down_clear")
         self.reach_z_min = None
+        # (Not on/off: YAML reads those as booleans when passed with `ros2 run ... -p`.)
+        for name, val, ok in (("grasp_vision", self.grasp_vision, ("require", "log", "none")),
+                              ("touch_down", self.touch_down_mode, ("auto", "always", "never"))):
+            if val not in ok:
+                raise ValueError(f"{name}:={val!r}: use one of {', '.join(ok)}")
         self.traj, self.height_ratio, self.carry_waypoints = p("traj"), p("height_ratio"), p("carry_waypoints")
         # Run recording (runlog.py): run.json, events.jsonl, captures/ in out_dir.
         self.rl = RL.RunLog(self.out) if (self.out and p("record")) else None
@@ -785,7 +808,8 @@ class FoldTask:
             v.last_check = (f"touch-down: lift stops at {d['lift']:.3f} ({d['lift'] - d['model_lift']:+.3f} vs model)"
                             if d.get("contact") else "touch-down: no stop (model floor ok)")
         elif kind == "grasp_check":
-            v.last_check = f"grasp check {d.get('step', '')}: {'HELD' if d.get('held') else 'EMPTY'}"
+            v.last_check = (f"grasp check {d.get('step', '')}: "
+                            + ("HELD" if d.get("held") else f"EMPTY ({d.get('reason') or 'empty'})"))
         elif kind == "verify":
             v.last_check = f"verify {d.get('step', '')}: IoU {d.get('observed_iou', 0):.2f}"
         elif kind == "align":
@@ -803,71 +827,6 @@ class FoldTask:
         self.ev("gripper_calibration", empty=self.grip_empty, margin=self.grasp_held_margin)
         self.log.info(f"gripper empty-close position {self.grip_empty:.3f} "
                       f"(held if > {self.grip_empty + self.grasp_held_margin:.3f})")
-        return True
-
-    def pinch_point(self):
-        """Reachable cloth point as far from the cloth's outline as possible (at least pinch_inset),
-        where a single-layer pinch cannot miss the cloth. None if there is none."""
-        import cv2
-        res = self.grid[2]
-        m = np.pad(self.bev0.astype(np.uint8), 1)  # the grid edge counts as outline
-        depth = cv2.distanceTransform(m, cv2.DIST_L2, 5)[1:-1, 1:-1] * res  # m to the nearest non-cloth cell
-        r, c = np.nonzero(depth >= self.pinch_inset)
-        if not len(r):
-            return None
-        order = np.argsort(-depth[r, c])  # deepest first; a shirt's deepest points are out of reach
-        order = order[:: max(1, len(order) // 400)]
-        z = max(self.table_z, self.reach_z_min if self.reach_z_min is not None else self.table_z) + 0.03
-        for i in order:
-            xy = np.array([self.grid[0][0] + c[i] * res, self.grid[1][0] + r[i] * res])
-            if self.io.reachable(np.r_[xy, z], margin=-0.02):  # 2 cm inside the arm's limits
-                return xy
-        return None
-
-    def calibrate_pinch(self):
-        """Measure the held threshold on the actual cloth, with no operator: pinch one layer well
-        inside the cloth outline, lift grasp_check_lift (the same pinch-and-lift as the post-lift
-        grasp check), read the fingers, put it back down and let go. The threshold becomes
-        pinch_margin_frac of (pinch - empty close). A thin T-shirt stops the SG3 fingers only ~0.01
-        short of the empty close (robot runs 20261124-160314/-160708), well inside a fixed 0.05
-        margin, so every grasp read as empty. Falls back to grasp_held_margin if the pinch reads
-        like empty or the motion fails; never fails the fold."""
-        if not self.pinch_calibration or self.grasp_check != "gripper_pos" or self.grip_empty is None or self.bev0 is None:
-            return True
-        xy = self.pinch_point()
-        if xy is None:
-            self.log.warn(f"pinch calibration: no reachable cloth point {self.pinch_inset * 100:.0f} cm inside the "
-                          f"outline; keeping grasp_held_margin {self.grasp_held_margin:.4f}")
-            self.ev("pinch_calibration", source="param (no pinch point)", margin=self.grasp_held_margin)
-            return True
-        io, z, hover = self.io, self.grasp_z(1), self.table_z + 0.10
-        self.view.step, self.view.grasp, self.view.place = "pinch calibration", xy, None
-        pinch, err = None, None
-        try:
-            io.hold_heading()
-            io.move_to(np.r_[xy, hover], tol=0.003)
-            io.lower_to(z, allow_contact=True)
-            io.gripper(True)
-            try:
-                io.lower_to(z + self.grasp_check_lift)
-                pinch = io.gripper_pos()
-                io.lower_to(z + 0.004, allow_contact=True)  # lay the cloth back down before letting go
-            finally:
-                io.gripper(False)
-            io.lower_to(hover)
-        except MotionError as e:
-            err = f"{type(e).__name__}: {e}"
-            self.log.warn(f"pinch calibration motion failed ({err}); continuing with the fallback margin")
-        delta = None if pinch is None else pinch - self.grip_empty
-        if delta is not None and delta >= self.pinch_min_delta:
-            self.grasp_held_margin, source = self.pinch_margin_frac * delta, "pinch"
-        else:
-            source = "param (motion failed)" if pinch is None else "param (pinch read like empty)"
-        self.ev("pinch_calibration", xy=xy, z=z, pinch=pinch, empty=self.grip_empty, delta=delta,
-                margin=self.grasp_held_margin, source=source, error=err)
-        self.log.info(f"pinch calibration at {np.round(xy, 3)}: fingers {'n/a' if pinch is None else f'{pinch:.4f}'} "
-                      f"vs empty {self.grip_empty:.4f} -> held if > {self.grip_empty + self.grasp_held_margin:.4f} "
-                      f"(margin {self.grasp_held_margin:.4f} from {source})")
         return True
 
     def measure_table(self):
@@ -950,7 +909,7 @@ class FoldTask:
         just above it instead of at the URDF's floor. Not finding a stop is fine (nothing under the
         arm, the model is right); only a failed motion fails the step."""
         mode = self.touch_down_mode
-        if mode == "off" or (mode == "auto" and self.table_z >= self.low_z):
+        if mode == "never" or (mode == "auto" and self.table_z >= self.low_z):
             return True
         r = self.io.touch_down(self.table_z, clear=self.touch_down_clear)
         self.ev("touch_down", **r)
@@ -969,15 +928,81 @@ class FoldTask:
         z = self.table_z + 0.004 + (n_grasp - 1) * self.layer_t + self.grasp_dz
         return z if self.reach_z_min is None else max(z, self.reach_z_min)
 
-    def holding(self, label=""):
-        """True/False from the finger position, None if the check is off or uncalibrated."""
+    def holding(self, label="", q_grasp=None):
+        """Post-lift grasp check, after closing at the surface and lifting grasp_check_lift.
+        True/False, None if the check is off or uncalibrated; the reason for False is left in
+        self.last_grasp_reason. All three must agree:
+
+        fingers  the fingers stop more than the threshold short of the empty close. Before the
+                 first held grasp the threshold is pinch_min_delta (4x the empty-close noise); with
+                 pinch_calibration the first held grasp then sets it to pinch_margin_frac of its own
+                 reading. A thin tee reads only ~0.0097 rad (3.3 mm of jaw) above empty.
+        stable   (grasp_stable_check) the reading after the lift is about the reading at the surface
+                 (q_grasp): whatever the fingers closed on came up with them. A pinch of carpet cannot,
+                 nor can cloth sliding out, and either one drops the reading.
+        vision   (grasp_vision:=require) the gripper camera sees cloth hanging between the fingertips and
+                 the surface (grasp_vision.tent_area). No usable image: decided without it."""
+        self.last_grasp_reason = None
         if self.grasp_check != "gripper_pos" or self.grip_empty is None:
             return None
         q = self.io.gripper_pos()
-        held = q > self.grip_empty + self.grasp_held_margin
-        self.ev("grasp_check", step=label, finger=q, empty=self.grip_empty, margin=self.grasp_held_margin, held=held)
-        self.log.info(f"grasp check: finger {q:.3f} vs empty {self.grip_empty:.3f} -> {'HELD' if held else 'EMPTY'}")
+        calibrating = self.pinch_calibration and not self.margin_calibrated
+        thr = self.pinch_min_delta if calibrating else self.grasp_held_margin
+        delta = q - self.grip_empty
+        fingers = delta > thr
+        drop = tol = None
+        stable = True
+        if self.grasp_stable_check and q_grasp is not None:
+            drop = q_grasp - q
+            tol = max(self.grasp_stable_abs, self.grasp_stable_frac * (q_grasp - self.grip_empty))
+            stable = drop <= tol
+        vision, vis = (None, {})
+        if self.grasp_vision != "none" and fingers and stable:  # only worth a look if the fingers say held
+            vision, vis = self.gripper_vision(label)
+        held = fingers and stable and not (self.grasp_vision == "require" and vision is False)
+        reason = None if held else ("empty" if not fingers else "changed_after_lift" if not stable else "vision_empty")
+        self.last_grasp_reason = reason
+        self.ev("grasp_check", step=label, finger=q, at_surface=q_grasp, empty=self.grip_empty, margin=thr,
+                fingers=fingers, stable=stable, drop=drop, tol=tol, vision=vision, vision_info=vis, held=held,
+                reason=reason, calibrating=calibrating)
+        self.log.info(f"grasp check {label}: finger {q:.4f} vs empty {self.grip_empty:.4f} (thr {thr:.4f})"
+                      + ("" if drop is None else f", dropped {drop:+.4f} after lift (tol {tol:.4f})")
+                      + ("" if vision is None else f", gripper camera {vis.get('area_cm2', 0):.1f} cm2 hanging")
+                      + f" -> {'HELD' if held else 'EMPTY (' + reason + ')'}")
+        if held and calibrating:
+            self.grasp_held_margin = max(self.pinch_min_delta, self.pinch_margin_frac * delta)
+            self.margin_calibrated = True
+            self.ev("grasp_margin_calibrated", step=label, delta=delta, margin=self.grasp_held_margin,
+                    vision=vision)
+            self.log.info(f"grasp threshold calibrated on {label}: cloth reads {delta:.4f} above empty -> "
+                          f"later grasps held if > {self.grasp_held_margin:.4f}")
         return held
+
+    def gripper_vision(self, label):
+        """(held?, info) from one gripper-camera depth frame: True/False, or None if unusable."""
+        try:
+            depth, K, R, t = self.io.capture_gripper_depth()
+            gc = self.io.grasp_point()
+        except Exception as e:  # noqa: BLE001  (no camera / no TF: decide on the fingers)
+            self.log.warn(f"gripper camera unavailable ({type(e).__name__}: {e}); grasp check uses the fingers only",
+                          throttle_duration_sec=60.0)
+            return None, {"error": str(e)}
+        r = GV.tent_area(depth, K, R, t, gc, radius=self.vision_radius)
+        if r is None:
+            return None, {"error": "too few depth points around the fingertips"}
+        info = {k: v for k, v in r.items() if k != "mask"}
+        if self.out:
+            try:
+                import cv2
+                self.n_gripcam = getattr(self, "n_gripcam", 0) + 1
+                name = f"gripcam_{self.n_gripcam:02d}_{label.split()[0].replace('/', 'of')}.png"
+                cv2.imwrite(str(self.out / name), GV.debug_image(depth, r))
+                info["image"] = name
+            except Exception:  # noqa: BLE001
+                pass
+        if r["band"][1] - r["band"][0] < 0.01:
+            return None, {**info, "error": "fingertips too close to the surface to see cloth hanging"}
+        return r["area_cm2"] >= self.vision_min_area_cm2, info
 
     # ---- perception
     def nearest_look(self):
@@ -1000,7 +1025,7 @@ class FoldTask:
                 # gives sparse, biased depth: the floor read 3-5 cm low at 1.5-3 m on the robot).
                 band = (-0.15, 0.06) if self.table_z < self.low_z else (-0.015, 0.05)
                 # Threshold from the work area in front of the arm only (x +-0.7 m along the base, up
-                # to 1.1 m out): far clutter and the robot's own parts no longer set it.
+                # to 1.1 m out), not from far clutter or the robot's own parts.
                 m = P.segment_table_depth(rgb, self.io.last_aligned_depth, K, R, t, self.table_z, band=band,
                                           work_xy=((-0.7 + look[0], 0.7 + look[0]), (-1.1, -0.15)), debug=dbg)
                 self.ev("segment", obs=self.n_obs, look=i, table_px=dbg["table_px"], cloth_px=dbg["cloth_px"],
@@ -1172,13 +1197,17 @@ class FoldTask:
                               "t": round(time.time() - self.t0, 1)})
         try:
             if self.grasp_check != "none":
-                io.lower_to(z_grasp + self.grasp_check_lift)  # small straight lift, then check
-                if self.holding(label) is False:
-                    self.grasp_failures.append({"step": label, "post_lift": True})
-                    self.ev("grasp_failure", step=label, reason="empty_after_lift")
-                    self.log.error(f"GRASP FAILURE {label}: nothing in the gripper after lifting "
+                # Finger reading still at the surface (what the pinch closed on), then a straight
+                # lift and the check: did that come up with the gripper?
+                q_grasp = io.gripper_pos() if self.grasp_check == "gripper_pos" and self.grasp_stable_check else None
+                io.lower_to(z_grasp + self.grasp_check_lift)
+                if self.holding(label, q_grasp=q_grasp) is False:
+                    reason = self.last_grasp_reason or "empty"
+                    self.grasp_failures.append({"step": label, "post_lift": True, "reason": reason})
+                    self.ev("grasp_failure", step=label, reason=f"{reason}_after_lift" if reason == "empty" else reason)
+                    self.log.error(f"GRASP FAILURE {label}: {reason} after lifting "
                                    f"{100*self.grasp_check_lift:.0f} cm -> re-perceive and retry")
-                    raise GraspMiss("empty gripper after lift")
+                    raise GraspMiss(f"{reason} after lift")
             if self.traj == "gfold":
                 # Gravity-based fold path (van den Berg et al. 2010): the height above the
                 # straight start->place line rises with distance travelled, peaks at
@@ -1412,7 +1441,6 @@ def build_tree(task: FoldTask, io: StretchIO, logger):
         J("TouchDown", task.touch_down),
         R("RetryPerceive", J("Perceive", task.perceive), num_failures=2),
         J("Plan", task.plan),
-        J("CalibratePinch", task.calibrate_pinch),
         Expand("ExpandPlan"),
         folds_seq,
         # One retry: a single dropped driver command should not fail a fold that already succeeded.
@@ -1460,11 +1488,18 @@ class FoldNode(Node):
         dp("grasp_check", "gripper_pos")  # "gripper_pos" (finger position vs empty close) | "none"
         dp("grasp_check_lift", 0.03)
         dp("grasp_held_margin", 0.05)  # finger-joint units above empty close that count as cloth
-        dp("pinch_calibration", False)  # CalibratePinch: measure the held threshold by pinching the cloth
-        dp("pinch_inset", 0.04)  # m: the calibration pinch is at least this far inside the cloth outline
-        dp("pinch_margin_frac", 0.5)  # held threshold = this fraction of (pinch - empty)
-        dp("pinch_min_delta", 0.002)  # smaller pinch reading = nothing was held: keep grasp_held_margin
-        dp("touch_down", "auto")  # find the arm's real lowest point: "auto" (low surfaces) | "on" | "off"
+        dp("pinch_calibration", False)  # the first held grasp sets the threshold (else grasp_held_margin)
+        dp("pinch_margin_frac", 0.5)  # calibrated threshold = this fraction of the first held grasp's reading
+        dp("pinch_min_delta", 0.002)  # rad: threshold before calibration, and the floor after it
+        dp("grasp_stable_check", False)  # after the lift the finger reading must match the one at the surface
+        dp("grasp_stable_frac", 0.3)  # allowed drop: this fraction of (reading at the surface - empty) ...
+        dp("grasp_stable_abs", 0.001)  # ... but at least this (rad; empty-close noise is ~0.0005)
+        dp("grasp_vision", "none")  # gripper camera: "require" (must see cloth hanging) | "log" (record only) | "none"
+        dp("gripper_depth_topic", "/gripper_camera/depth/image_rect_raw")
+        dp("gripper_depth_info_topic", "/gripper_camera/depth/camera_info")
+        dp("vision_radius", 0.05)  # m around the fingertips (horizontal) to look for hanging cloth
+        dp("vision_min_area_cm2", 1.0)  # hanging-cloth area that counts as held
+        dp("touch_down", "auto")  # find the arm's real lowest point: "auto" (low surfaces) | "always" | "never"
         dp("touch_down_clear", 0.002)  # m above the touch-down stop for the lift limit and grasp height
         dp("use_fixer", False)
         dp("abort_below_iou", 0.0)
