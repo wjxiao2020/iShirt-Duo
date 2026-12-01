@@ -128,7 +128,7 @@ ros2 launch stretch_fold fold_robot.launch.py shirt:="white tee" surface:="lab f
 ```
 
 The defaults are the floor setup and the triangle fold: `fold_style:=triangle table_source:=param
-table_z:=0.0 look_mode:=front align_base:=false grasp_dz:=-0.005 touch_down:=never traj:=smooth
+table_z:=0.0 look_mode:=front align_base:=false grasp_dz:=0.0 touch_down:=never traj:=smooth
 grasp_check:=none lay_height_ratio:=0.3 front_look_lift:=0.20 cloth:=shirt`. Pass any of them only to
 change it.
 

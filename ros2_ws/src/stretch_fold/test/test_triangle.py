@@ -149,6 +149,7 @@ def _task():
     t.observe = lambda purpose: G.raster(t._cloud(), GX, GY, RES)  # camera sees the model exactly
     t.last_obs = None
     t.obs_folds = t.realigned_folds = 0
+    t.look_mode, t.aim_looks, t.front_ty, t.table_z = "sides", True, -0.52, 0.0
     t.pitches, io.offs, io.ext_max = [fold_node.PITCH_DOWN], {fold_node.PITCH_DOWN: [0.0, -0.12, -0.2]}, 0.75
     return t, io
 
@@ -255,3 +256,33 @@ def test_far_side_grasp_slides_toward_the_robot_into_reach():
     assert t.slide_into_reach(k, g0) is None
     t.steps[0]["stance"] = "front"
     assert t.slide_into_reach(0, t.steps[0]["grasp"]) is None  # sleeves never slide
+
+
+def test_a_grasp_far_along_the_base_gets_a_look_from_there():
+    # Run 143933: the second sleeve was 0.4 m along from the look; the drive after the look put
+    # the grasp beside the sleeve. Look from the grasp's base x instead, aimed back at the shirt.
+    t, io = _task()
+    t.folds_done, t.side = [0], None
+    t.attempts, t.grasp_failures, t.skipped_steps, t.grasp_miss_m = {}, [], set(), 0.03
+    t.view = type("V", (), {})()
+    t.look_mode, t.last_look_bx, t.obs_folds = "front", 0.0, 1
+    t.last_obs = G.raster(t._cloud(), GX, GY, RES)
+    io.base_frame = "base_link"
+    io.lookup = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("no tf"))
+    looks = []
+    t.observe = lambda purpose, looks_=None, **kw: (looks.append(kw.get("looks")), G.raster(t._cloud(), GX, GY, RES))[1]
+    t.step_pitches = lambda g, tgt: (fold_node.PITCH_DOWN, fold_node.PITCH_DOWN)
+    t.pick_place = lambda *a, **k: True
+    gx = float(t.steps[1]["grasp"][0])
+    assert abs(gx) > t.LOOK_FROM_GRASP_M
+    assert t.do_step(1) is True
+    assert looks and looks[0][0][0] == pytest.approx(gx)  # looked from the grasp's base x
+    bx, pan, tilt = looks[0][0]
+    assert -np.pi < pan < 0 and -1.45 <= tilt < 0  # toward the arm side, down at the floor
+
+
+def test_near_polyline_masks_the_gripper_only():
+    near = G.near_polyline(np.array([[0.0, -0.10], [0.15, -0.12]]), GX, GY, RES, 0.07)
+    m = G.raster(np.array([[0.07, -0.11], [0.0, -0.40]]), GX, GY, RES)
+    kept = m & ~near
+    assert kept.sum() == 1 and G.mask_points(kept, GX, GY, RES)[0][1] == pytest.approx(-0.40, abs=RES)

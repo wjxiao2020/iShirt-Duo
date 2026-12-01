@@ -464,6 +464,19 @@ class StretchIO:
             self.send({"rotate_mobile_base": ang / n}, duration=max(1.0, abs(ang / n) / 0.3), settle=False)
             self.wait_settled(base_goal=bx[:2])
 
+    ARM_FRAMES = ("link_wrist_yaw", "link_wrist_pitch", "link_wrist_roll", "link_gripper_s3_body")
+
+    def arm_polyline(self):
+        """Plan-frame xy of the wrist links and the grasp centre, wrist to fingertips (None if TF
+        has none of them)."""
+        pts = []
+        for f in self.ARM_FRAMES + (self.grasp_frame,):
+            try:
+                pts.append(self.lookup(self.plan_frame, f, timeout=0.2)[1][:2])
+            except Exception:  # noqa: BLE001
+                pass
+        return np.array(pts) if pts else None
+
     def grasp_point(self):
         return self.lookup(self.plan_frame, self.grasp_frame)[1]
 
@@ -1300,6 +1313,25 @@ class FoldTask:
         return r["area_cm2"] >= self.vision_min_area_cm2, info
 
     # ---- perception
+    ARM_MASK_R = 0.07  # m around the wrist-gripper line cleared from each look
+
+    def look_from(self, bx):
+        """A front look from base x = bx (plan frame), aimed at the model's centre along x and the
+        usual front_look_target_y, so the whole shirt stays in view. Only for look_mode front."""
+        if self.look_mode != "front" or not self.aim_looks:
+            return None
+        try:
+            _, h = self.io.lookup(self.io.base_frame, "link_head_tilt")
+        except Exception:  # noqa: BLE001
+            h = np.array([0.0, 0.0, 1.30])
+        cx = float(self._cloud()[:, 0].mean())
+        dx, dy = cx - bx - h[0], self.front_ty - h[1]
+        pan = math.atan2(dy, dx)
+        tilt = -math.atan2(h[2] - self.table_z, math.hypot(dx, dy))
+        return (float(bx), float(pan), float(np.clip(tilt, -1.45, 0.0)))
+
+    LOOK_FROM_GRASP_M = 0.15  # m: a grasp this far along from the last look gets a new look from there
+
     def nearest_look(self):
         """The look whose base_x is closest to where the base is now (no long drive)."""
         bx = self.io.base_xy_yaw()[0]
@@ -1310,6 +1342,8 @@ class FoldTask:
         self.n_obs = getattr(self, "n_obs", 0) + 1
         for i, look in enumerate(looks or self.looks):
             rgb, K, R, t = self.io.head_look(*look)
+            self.last_look_bx = float(look[0])
+            arm = self.io.arm_polyline()  # where the robot's own wrist and gripper are for this look
             if self.rl:
                 self.rl.capture(rgb, K, R, t, obs=self.n_obs, look=i, look_cmd=list(look), purpose=purpose,
                                 base=self.io.base_xy_yaw(), table_z=self.table_z, segment=self.segment,
@@ -1341,6 +1375,14 @@ class FoldTask:
             else:
                 m = P.segment(rgb)
             b, _ = G.birdseye(m, K, R, t, self.table_z, *self.grid)
+            if arm is not None:
+                # The robot's own wrist and gripper (white/grey, low over the floor at a front look,
+                # further out when the retract stops short) segment as cloth: run 143933 saw
+                # "cloth" 9 cm from the drive line and refused to Reposition.
+                near = G.near_polyline(arm, *self.grid, self.ARM_MASK_R)
+                if (b & near).any():
+                    self.ev("arm_masked", obs=self.n_obs, look=i, cells=int((b & near).sum()))
+                b &= ~near
             bev = b if bev is None else (bev | b)
         self.io.after_look()
         return bev
@@ -1862,11 +1904,22 @@ class FoldTask:
         self.view.step, self.view.grasp = st["label"], np.asarray(st["grasp"], float)
         self.view.place, self.view.fold_line = G.target_for(st["grasp"], fold), (fold[0], fold[1])
         attempt = self.attempts[k] = self.attempts.get(k, 0) + 1
-        if attempt == 1 and self.folds_done and self.realigned_folds != len(self.folds_done):
+        far_look = None
+        if attempt == 1 and self.folds_done:
+            gx = float(np.asarray(st["grasp"], float)[0])
+            if abs(gx - getattr(self, "last_look_bx", 0.0)) > self.LOOK_FROM_GRASP_M:
+                far_look = self.look_from(gx)
+        if attempt == 1 and self.folds_done and (self.realigned_folds != len(self.folds_done) or far_look):
             # Look again before grasping after a fold: the base slips on the drive between grasps
             # and a fold can tug the shirt, so a grasp planned from the first look can land a few
-            # cm off a sleeve corner (run 141120). Reuses Verify's look when it was after this fold.
-            if self.last_obs is None or self.obs_folds != len(self.folds_done):
+            # cm off a sleeve corner (run 141120). Reuses Verify's look when it was after this fold
+            # and taken from about here. A grasp far along the base (the second sleeve, 0.4 m) is
+            # looked at from there: the 0.4 m drive after the look put the grasp beside the sleeve
+            # (run 143933, sleeve not folded).
+            if far_look is not None:
+                self.last_obs = self.observe(purpose="pre_grasp", looks=[far_look])
+                self.obs_folds = len(self.folds_done)
+            elif self.last_obs is None or self.obs_folds != len(self.folds_done):
                 self.last_obs = self.observe(purpose="pre_grasp")
                 self.obs_folds = len(self.folds_done)
             self.realign(self.last_obs, f"{st['label']}: pre-grasp")

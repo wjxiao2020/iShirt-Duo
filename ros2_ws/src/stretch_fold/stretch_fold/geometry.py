@@ -153,6 +153,21 @@ def raster(pts, grid_x, grid_y, res):
     return g
 
 
+def near_polyline(pts, grid_x, grid_y, res, r):
+    """Bool grid (birdseye layout): cells within r of the polyline through pts (N,2)."""
+    xs, ys = np.arange(grid_x[0], grid_x[1], res), np.arange(grid_y[0], grid_y[1], res)
+    X, Y = np.meshgrid(xs, ys)
+    P = np.stack([X, Y], -1)
+    pts = np.asarray(pts, float).reshape(-1, 2)
+    d = np.full(X.shape, np.inf)
+    segs = list(zip(pts[:-1], pts[1:])) if len(pts) > 1 else [(pts[0], pts[0])]
+    for a, b in segs:
+        ab = b - a
+        t = np.clip(((P - a) @ ab) / max(float(ab @ ab), 1e-12), 0.0, 1.0)
+        d = np.minimum(d, np.linalg.norm(P - (a + t[..., None] * ab), axis=-1))
+    return d < r
+
+
 def iou(a, b):
     u = np.count_nonzero(a | b)
     return float(np.count_nonzero(a & b) / u) if u else 0.0

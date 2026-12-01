@@ -54,7 +54,7 @@ ARGS = {
     "front_look_lift": "0.20",
     "look_mode": "front",  # "front" (one look from the parking spot) | "sides" (two looks, base drives +-0.6/0.9 m)
     "align_base": "false",  # true (tables only): square up to the table edge / close the gap before folding
-    "grasp_dz": "-0.005",  # grasp-centre height above the cloth top (m); floor -0.005, table 0.012
+    "grasp_dz": "0.0",  # grasp-centre height above the cloth top (m); floor 0.0 (-0.005 rammed the floor), table 0.012
     "skip_unreachable": "false",  # true: fold only the planned steps within reach (partial fold)
     # Wrist pitch for steps beyond the wrist-down reach (grasp centre 0.12-0.64 m out from the base
     # centre; -1.05 reaches 0.25-0.77 m). -1.57 = wrist down only.
