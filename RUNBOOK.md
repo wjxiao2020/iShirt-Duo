@@ -1,0 +1,194 @@
+# Floor fold runbook
+
+Fold a shirt on the floor with the real Stretch, from a fresh clone, by hand. Follow it top to
+bottom. When a step fails, write it in the failure log (section 9) before you fix it.
+
+## 1. Preflight (10 min)
+
+- [ ] Battery charged; charger unplugged (the cable snags when the base moves).
+- [ ] One person keeps the run-stop button in reach all session. Press it to freeze the motors, press again to release.
+- [ ] Floor clear on the arm side: about 1 m out from the arm side and 0.7 m along the base each way.
+      Keep the floor under the retracted gripper clear (out to ~0.3 m): `TouchDown` lowers the arm there until it stops.
+- [ ] Shirt flat, hem toward the robot, hem ~0.25 m out from the base centre, shoulders within 0.77 m.
+      A colour that contrasts with the floor helps segmentation.
+
+```
+            base drives along this axis
+        <-----------[ Stretch ]----------->
+                        |  arm side
+   0.12 m  ............ | ............   reach band starts (wrist down)
+   0.25 m  ......  [ hem ======= ]  ...  hem here
+                   [   shirt     ]
+   0.77 m  ......  [ shoulders   ]  ...  max reach (wrist pitched forward)
+```
+
+## 2. Power on and log in (5 min)
+
+- [ ] Power switch on; wait about a minute for the robot to boot.
+- [ ] Open a terminal on the robot (monitor, or SSH from a laptop on the same network):
+
+```bash
+ssh <user>@<robot-hostname-or-ip>     # skip if you are at the robot's own monitor
+tmux new -s fold                      # if SSH drops: tmux attach -t fold
+```
+
+tmux keys: `Ctrl-b c` new window, `Ctrl-b n` next window, `Ctrl-b d` detach.
+The Fold view window only appears on the robot's own monitor, not over SSH.
+
+## 3. Get the code and build (15 min)
+
+Clone into a fresh folder so you never touch a teammate's checkout.
+
+- [ ] Look for an existing checkout first:
+
+```bash
+ls -d ~/iShirt-Duo && git -C ~/iShirt-Duo status -sb
+grep -n "iShirt\|ros2_ws" ~/.bashrc     # does .bashrc source someone else's workspace?
+```
+
+If `~/iShirt-Duo` exists with changes, it is someone else's work: leave it and use the folder below.
+If `.bashrc` sources another `ros2_ws`, that's fine as long as you source yours last.
+
+- [ ] Clone (or, if `~/sean-fold` exists already, `git -C ~/sean-fold pull`):
+
+```bash
+git clone https://github.com/wjxiao2020/iShirt-Duo.git ~/sean-fold
+cd ~/sean-fold && git checkout main && git log -1 --oneline
+```
+
+- [ ] Install dependencies and build. Success: `Summary: 1 package finished` (`rosdep` may ask for the sudo password).
+
+```bash
+cd ~/sean-fold/ros2_ws
+rosdep install --from-paths src --ignore-src -y --skip-keys "stretch_simulation stretch_description"
+colcon build --symlink-install
+source install/setup.bash
+```
+
+- [ ] Check ROS uses this checkout. Success: it prints `/home/<user>/sean-fold/ros2_ws/install/stretch_fold`.
+
+```bash
+ros2 pkg prefix stretch_fold
+```
+
+## 4. Robot checks (5 min)
+
+Once per power-on, before starting the driver (the driver takes exclusive control of the robot).
+
+- [ ] System check. Success: no red lines in Actuators or Battery. Fix anything red before you go on.
+
+```bash
+stretch_system_check.py
+```
+
+- [ ] Home the robot. Success: every joint moves to its end stops and comes back (~30 s).
+
+```bash
+stretch_robot_home.py
+```
+
+Fails with "robot in use" or a busy port? Something still holds the robot (a gamepad teleop, an old
+driver): run `stretch_free_robot_process.py`, then home again.
+
+## 5. Bring up driver and camera (5 min)
+
+Two tmux windows that stay open all session.
+
+- [ ] Window 1: robot driver. Success: keeps running, no red errors.
+      `odom` starts where the driver launched: re-parking the robot means restarting this window.
+
+```bash
+source ~/sean-fold/ros2_ws/install/setup.bash
+ros2 launch stretch_core stretch_driver.launch.py mode:=position broadcast_odom_tf:=True
+```
+
+- [ ] Window 2: head camera. Success: keeps running. Don't start the gripper camera: the fold launch does that.
+
+```bash
+source ~/sean-fold/ros2_ws/install/setup.bash
+ros2 launch stretch_core d435i_high_resolution.launch.py
+```
+
+- [ ] Window 3: check both are up. Success: a steady image rate and one joint-state message.
+
+```bash
+source ~/sean-fold/ros2_ws/install/setup.bash
+ros2 topic hz /camera/color/image_raw        # Ctrl-C after a few lines
+ros2 topic echo --once /stretch/joint_states | head -5
+```
+
+## 6. Fold (10 min per run)
+
+Window 3. One launch = one run, recorded to `~/stretch_fold_runs/<timestamp>/`.
+
+- [ ] Run the fold, hand on the run-stop:
+
+```bash
+ros2 launch stretch_fold fold_robot.launch.py \
+  table_source:=param table_z:=0.0 look_mode:=front align_base:=false grasp_dz:=-0.005 \
+  cloth:=shirt shirt:="white tee" surface:="lab floor" operator:=sean notes:="runbook run 1"
+```
+
+Stages print in order: `PositionMode`, `CalibrateGripper`, `MeasureTable` (uses the param on the
+floor), `CalibrateReach`, `TouchDown`, `Perceive`, `Plan`, then one block per fold step. Success: the
+launch ends with the run status, then a `[push_runs]` line.
+
+Variants: towel `cloth:=towel`; thick carpet `table_z:=0.015`; steps out of reach `skip_unreachable:=true`.
+
+- [ ] Read the push line. `[push_runs] pushed`: done. `NOT pushed`: expected on a fresh clone without
+      GitHub credentials. The run is safe on the robot; note it and keep going (section 7 pushes it).
+- [ ] Label the run (failed runs too; they're the useful ones):
+
+```bash
+ls -t ~/stretch_fold_runs | head -1        # newest run
+ros2 run stretch_fold label_run ~/stretch_fold_runs/<run> --success no --notes "stopped at Perceive: ..."
+```
+
+## 7. Wrap up (10 min)
+
+- [ ] Push every run (needs a GitHub token; enter it as the password). Success: every folder in
+      `~/stretch_fold_runs` is listed under `runs/`.
+
+```bash
+git config --global credential.helper 'cache --timeout=3600'   # token stays in memory, not on disk
+ros2 run stretch_fold push_runs
+git -C ~/.stretch_fold_runs_git fetch -q origin && git -C ~/.stretch_fold_runs_git ls-tree --name-only origin/robot-runs runs/
+```
+
+- [ ] Ctrl-C windows 2 and 1, then stow, forget the token, power off, plug the charger back in:
+
+```bash
+stretch_robot_stow.py
+git credential-cache exit
+```
+
+## 8. When something goes wrong
+
+| Symptom | First fix |
+|---|---|
+| Run-stop pressed mid-fold | Release it, Ctrl-C the fold window, run the fold again. If the driver complains, restart window 1. |
+| `stretch_robot_home.py`: robot in use | `stretch_free_robot_process.py`, then home again. |
+| Fold launch waits forever at `PositionMode` | Driver not running or crashed: check window 1, restart it. |
+| `Perceive` fails or finds no shirt | Check `segment_obs*.jpg` in the run folder (red = cloth). Use a shirt that contrasts with the floor, smooth it, move it inside the reach band. |
+| `CheckReach` fails | Shirt too far out: move it closer (hem ~0.25 m out) or add `skip_unreachable:=true`. |
+| Gripper pinches carpet or misses the cloth | Adjust `grasp_dz` in 3 mm steps: lower to bite deeper, higher if it drags the floor. |
+| `joint_lift contact detected` | Something under the arm: clear the floor under the retracted gripper and re-run. |
+| Robot was moved or re-parked | Restart window 1 (driver) before the next fold. |
+| Camera window errors or no images | Ctrl-C window 2 and relaunch; replug the head camera USB if it repeats. |
+
+## 9. Failure log
+
+One line per failure: step, what you saw, what fixed it. Fold it back into this file after the lab.
+
+```
+3.3 rosdep: asked for sudo password, ran with it, ok
+```
+
+## 10. Only after a failure you can't fix: Claude Code
+
+```bash
+curl -fsSL https://claude.ai/install.sh | bash
+cd ~/sean-fold && claude          # login prints a URL: open it on your laptop
+```
+
+Paste the failure log as the first message. Before leaving the robot, `/logout` inside Claude.
