@@ -155,3 +155,142 @@ def raster(pts, grid_x, grid_y, res):
 def iou(a, b):
     u = np.count_nonzero(a | b)
     return float(np.count_nonzero(a & b) / u) if u else 0.0
+
+
+# ---- triangle fold (fold_style:=triangle): collar toward the robot, sleeves from the front,
+# the rest from the shirt's side
+
+def shirt_axes(L):
+    """Shirt frame from landmarks: (hem centre, u across the hem toward +x of the plan frame,
+    v from the hem toward the shoulders, hem width W, hem-to-shoulder length H)."""
+    L = {k: np.asarray(v, float) for k, v in L.items()}
+    hl, hr = L["hem_left"], L["hem_right"]
+    c = 0.5 * (hl + hr)
+    W = float(np.linalg.norm(hr - hl))
+    u = (hr - hl) / max(W, 1e-9)
+    if u[0] < 0:
+        u = -u
+    v = np.array([-u[1], u[0]])
+    sh = 0.5 * (L["shoulder_left"] + L["shoulder_right"])
+    if (sh - c) @ v < 0:
+        v = -v
+    return c, u, v, W, float((sh - c) @ v)
+
+
+def plan_triangle(L, inset=0.015):
+    """Fold in eight pick-places (same (steps, folds) format as plan_from_landmarks):
+
+    1-2. Each sleeve's top corner (end edge, shoulder side) over the armpit-shoulder line.
+    3-4. Each hem corner up and in at 45 degrees to the centre line, half the hem width above
+         the hem: the two flaps make a triangle with its tip at the hem centre.
+    5.   The tip up to the collar (fold line half way up).
+    6-7. Letter fold: each bottom corner over by 2/3 of the width (lines at the thirds).
+    8.   Bottom centre up to the top.
+
+    Steps carry "stance": "front" (sleeves, from where the robot parks) or "side" (the rest,
+    after FoldTask.reposition has moved the robot to the shirt's -x side)."""
+    P = {k: np.asarray(v, float) for k, v in L.items()}
+    c, u, v, W, H = shirt_axes(P)
+    at = lambda s, t: c + s * u + t * v
+    # Sleeve "left/right" by plan-frame x (the perceived names flip with the shirt's orientation).
+    sides = []
+    for name in ("left", "right"):
+        top = P.get(f"sleeve_{name}_top", P.get(f"sleeve_{name}_end", P.get(f"sleeve_{name}_high")))
+        sides.append((top, P[f"armpit_{name}"], P[f"shoulder_{name}"]))
+    sides.sort(key=lambda s: s[0][0])
+    folds, steps = [], []
+    for i, (top, arm, sh) in enumerate(sides):
+        folds.append((arm, sh, top))
+        steps.append({"label": f"{i + 1}/8 {'Left' if i == 0 else 'Right'} sleeve over", "grasp": top,
+                      "fold": i, "stance": "front"})
+    h = 0.5 * W  # 45 degrees: the corners meet half the hem width above the hem
+    folds += [
+        (at(0, 0), at(-h, h), at(-0.5 * W, 0)),
+        (at(0, 0), at(h, h), at(0.5 * W, 0)),
+        (at(-1, 0.5 * H), at(1, 0.5 * H), at(0, 0)),
+        (at(-W / 6, 0), at(-W / 6, 1), at(-0.5 * W, 0.5 * H)),
+        (at(W / 6, 0), at(W / 6, 1), at(0.5 * W, 0.5 * H)),
+        (at(-1, 0.75 * H), at(1, 0.75 * H), at(0, 0.5 * H)),
+    ]
+    side = [
+        ("3/8 Left hem corner to the centre", at(-0.5 * W + inset, inset), 2),
+        ("4/8 Right hem corner to the centre", at(0.5 * W - inset, inset), 3),
+        ("5/8 Hem tip up to the collar", at(0, inset), 4),
+        ("6/8 Left third over", at(-0.5 * W + inset, 0.5 * H + inset), 5),
+        ("7/8 Right third over", at(0.5 * W - inset, 0.5 * H + inset), 6),
+        ("8/8 Bottom up to the top", at(0, 0.5 * H + inset), 7),
+    ]
+    steps += [{"label": lab, "grasp": g, "fold": f, "stance": "side"} for lab, g, f in side]
+    return steps, folds
+
+
+def to_frame(xy, pose):
+    """Plan-frame points -> the frame of a base at pose (x, y, yaw): p' = Rz(-yaw) (p - (x, y))."""
+    x0, y0, yaw = pose
+    c, s = np.cos(yaw), np.sin(yaw)
+    d = np.asarray(xy, float) - np.array([x0, y0])
+    return d @ np.array([[c, -s], [s, c]])
+
+
+def side_stance(cloud, u, standoff):
+    """Where the base goes to fold from the shirt's -x side, arm toward the shirt.
+
+    cloud: plan-frame points of the (partly folded) shirt; u: shirt's across-hem axis (+x).
+    The base drives along v (perpendicular to u) at `standoff` from the nearest cloth.
+    Returns dict: pose (x, y, yaw) of the side stance, turn (x, y): where it turns, on the
+    current drive line y = 0, arm (unit vector toward the shirt), near/far (cloth distances
+    from the new drive line)."""
+    a = np.asarray(u, float) / np.linalg.norm(u)
+    h = np.array([-a[1], a[0]])  # heading with the arm side (-y of the base) toward +a
+    proj_a, proj_h = cloud @ a, cloud @ h
+    near, far = float(proj_a.min()), float(proj_a.max())
+    perp = near - standoff
+    along = float(0.5 * (proj_h.min() + proj_h.max()))
+    pose_xy = perp * a + along * h
+    if abs(h[1]) < 0.5:
+        raise ValueError(f"shirt axis {np.round(a, 2)} too far from the plan-frame x axis to drive around it")
+    turn = pose_xy - (pose_xy[1] / h[1]) * h  # where the new drive line crosses the current one (y = 0)
+    return {"pose": (float(pose_xy[0]), float(pose_xy[1]), float(np.arctan2(h[1], h[0]))),
+            "turn": (float(turn[0]), float(turn[1])), "arm": a, "near": standoff, "far": far - perp}
+
+
+def register(pred, obs, grid_x, grid_y, res, max_shift=0.10, max_rot_deg=8.0):
+    """Rigid 2D correction (x, y, yaw about the predicted centroid) that best overlays the
+    predicted cloth points on the observed mask (IoU). Returns dict c0 (rotation centre), dx, dy,
+    dyaw, iou_before, iou_after; apply it with apply_rigid."""
+    full = np.asarray(pred, float)
+    c0 = full.mean(0)
+    pred = full[:: len(full) // 6000 + 1] if len(full) > 6000 else full  # coarse search only
+
+    def score(pts, r, ob):
+        return iou(raster(pts, grid_x, grid_y, r), ob)
+
+    f = max(1, int(round(0.01 / res)))
+    rc = res * f
+    ob_c = raster(mask_points(obs, grid_x, grid_y, res), grid_x, grid_y, rc)
+    best = (0.0, 0.0, 0.0, -1.0)
+    for dyaw in np.radians(np.arange(-max_rot_deg, max_rot_deg + 0.1, 1.0)):
+        cs, sn = np.cos(dyaw), np.sin(dyaw)
+        rot = (pred - c0) @ np.array([[cs, sn], [-sn, cs]]) + c0
+        for dx in np.arange(-max_shift, max_shift + 1e-9, 0.01):
+            for dy in np.arange(-max_shift, max_shift + 1e-9, 0.01):
+                s = score(rot + [dx, dy], rc, ob_c)
+                if s > best[3]:
+                    best = (dx, dy, dyaw, s)
+    dx0, dy0, dyaw, _ = best
+    cs, sn = np.cos(dyaw), np.sin(dyaw)
+    rot = (full - c0) @ np.array([[cs, sn], [-sn, cs]]) + c0
+    fine = (dx0, dy0, -1.0)
+    for dx in np.arange(dx0 - 0.01, dx0 + 0.0101, res):
+        for dy in np.arange(dy0 - 0.01, dy0 + 0.0101, res):
+            s = score(rot + [dx, dy], res, obs)
+            if s > fine[2]:
+                fine = (dx, dy, s)
+    return {"c0": c0, "dx": float(fine[0]), "dy": float(fine[1]), "dyaw": float(dyaw),
+            "iou_before": score(full, res, obs), "iou_after": float(fine[2])}
+
+
+def apply_rigid(xy, c0, dx, dy, dyaw):
+    """Apply register()'s correction (rotation dyaw about c0, then shift) to plan-frame points."""
+    cs, sn = np.cos(dyaw), np.sin(dyaw)
+    return (np.asarray(xy, float) - c0) @ np.array([[cs, sn], [-sn, cs]]) + c0 + [dx, dy]

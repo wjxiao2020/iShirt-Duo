@@ -877,6 +877,33 @@ class StretchIO:
         self.calibrate()
 
 
+def shirt_problems(det, collar_first=False):
+    """Sanity checks on fitted shirt landmarks (plan frame, robot at y = 0, cloth at y < 0).
+    collar_first: the shirt is laid collar toward the robot (fold_style:=triangle)."""
+    problems = []
+    hem_y = 0.5 * (det["hem_left"][1] + det["hem_right"][1])
+    sh_y = 0.5 * (det["shoulder_left"][1] + det["shoulder_right"][1])
+    if collar_first != (sh_y > hem_y):  # nearer the robot = larger y
+        problems.append("shoulders are not nearer the robot than the hem" if collar_first
+                        else "hem is not nearer the robot than the shoulders")
+        return problems
+    depth = abs(hem_y - sh_y)
+    # A template fitted the wrong way round puts the collar on the hem and bunches the shoulders
+    # (run 130658: collar at 1% of the hem->shoulder depth, shoulders 0.27 of the hem width; good
+    # fits: ~100% and ~0.5) or collapses the hem (run 133209: hem corners 1 cm apart).
+    if "collar_center" in det:
+        frac = (hem_y - det["collar_center"][1]) / (hem_y - sh_y)
+        if frac < 0.5:
+            problems.append(f"collar on the hem side ({100 * frac:.0f}% of the way to the shoulders)")
+    hem_w = abs(det["hem_right"][0] - det["hem_left"][0])
+    sh_w = abs(det["shoulder_right"][0] - det["shoulder_left"][0])
+    if hem_w < 0.5 * depth:
+        problems.append(f"hem {100 * hem_w:.0f} cm wide for a {100 * depth:.0f} cm long shirt")
+    elif sh_w / hem_w < 0.35:
+        problems.append(f"shoulders {100 * sh_w:.0f} cm apart for a {100 * hem_w:.0f} cm hem")
+    return problems
+
+
 class FoldTask:
     """The fold-specific behaviours: perceive, plan, pick-place, verify."""
 
@@ -897,7 +924,16 @@ class FoldTask:
         self.cloth = p("cloth")
         self.segment = p("segment")
         self.towel_size, self.towel_size_tol = p("towel_size"), p("towel_size_tol")
-        self.shirt_angle = None if p("shirt_angle_deg") < -360 else p("shirt_angle_deg")
+        self.fold_style = p("fold_style")
+        self.collar_first = self.cloth == "shirt" and self.fold_style == "triangle"
+        # shirt_angle_deg is relative to the expected lay-out: hem toward the robot (classic) or
+        # collar toward the robot (triangle, 180 degrees).
+        self.shirt_angle = None if p("shirt_angle_deg") < -360 else \
+            (p("shirt_angle_deg") + (180.0 if self.collar_first else 0.0) + 180.0) % 360.0 - 180.0
+        self.side_standoff, self.base_turn_radius = p("side_standoff"), p("base_turn_radius")
+        self.base_half_width = p("base_half_width")
+        self.lay_height_ratio, self.pickup_lift = p("lay_height_ratio"), p("pickup_lift")
+        self.side = None  # side stance (G.side_stance) for fold_style:=triangle, set in plan()
         self.shirt_min_iou = p("shirt_min_iou")
         self.skip_unreachable = p("skip_unreachable")
         self.align_base = p("align_base")
@@ -1327,20 +1363,7 @@ class FoldTask:
             if not missing:
                 hem_y = 0.5 * (det["hem_left"][1] + det["hem_right"][1])
                 sh_y = 0.5 * (det["shoulder_left"][1] + det["shoulder_right"][1])
-                if not hem_y > sh_y:  # robot at y=0: the hem must be the nearer edge
-                    problems.append("hem is not nearer the robot than the shoulders")
-                else:
-                    # A template fitted the wrong way round puts the collar on the hem and bunches
-                    # the shoulders (run 130658: collar at 1% of the hem->shoulder depth, shoulders
-                    # 0.27 of the hem width; good fits: ~100% and ~0.5).
-                    if "collar_center" in det:
-                        frac = (hem_y - det["collar_center"][1]) / (hem_y - sh_y)
-                        if frac < 0.5:
-                            problems.append(f"collar on the hem side ({100 * frac:.0f}% of the way to the shoulders)")
-                    hem_w = abs(det["hem_right"][0] - det["hem_left"][0])
-                    sh_w = abs(det["shoulder_right"][0] - det["shoulder_left"][0])
-                    if hem_w > 0 and sh_w / hem_w < 0.35:
-                        problems.append(f"shoulders {100 * sh_w:.0f} cm apart for a {100 * hem_w:.0f} cm hem")
+                problems += shirt_problems(det, collar_first=self.collar_first)
             if problems:
                 self.ev("perceive_rejected", problems=problems, template_iou=det.get("_template_iou"))
                 self.log.error("shirt landmarks rejected (" + "; ".join(problems) + "): re-perceiving")
@@ -1361,24 +1384,59 @@ class FoldTask:
         return True
 
     def plan(self):
-        plan_fn = G.plan_towel if self.cloth == "towel" else G.plan_from_landmarks
+        plan_fn = G.plan_towel if self.cloth == "towel" else G.plan_triangle if self.collar_first else G.plan_from_landmarks
         self.steps, self.folds = plan_fn(self.landmarks)
         self.steps = self.steps[: self.max_steps]
-        self.ev("plan", steps=[{"label": s["label"], "grasp": s["grasp"], "fold": s["fold"]} for s in self.steps],
+        self.side = None
+        if any(st.get("stance") == "side" for st in self.steps):
+            _, u, _, _, _ = G.shirt_axes(self.landmarks)
+            front = sorted({st["fold"] for st in self.steps if st.get("stance") != "side"})
+            cloud = G.apply_folds(self.flat_pts, [self.folds[i] for i in front])
+            try:
+                self.side = G.side_stance(cloud, u, self.side_standoff)
+            except ValueError as e:
+                self.log.error(f"side stance: {e}")
+                return False
+            self.side["cloud_front"] = cloud
+            self.ev("side_stance", pose=self.side["pose"], turn=self.side["turn"], far=self.side["far"])
+        self.ev("plan", steps=[{"label": s["label"], "grasp": s["grasp"], "fold": s["fold"],
+                                "stance": s.get("stance", "front")} for s in self.steps],
                 folds=[[a, b, f] for a, b, f in self.folds])
         self._save()
         return self.plan_in_reach()
+
+    def reach_planned(self, k):
+        """check_reach for a step done from where the robot is now; side-stance steps (before the
+        robot has moved there) are checked against the planned side pose: distance out from the
+        new drive line within the arm's span at some wrist pitch."""
+        st = self.steps[k]
+        if st.get("stance") != "side" or self.side is None or self.side.get("done"):
+            return self.check_reach(k)
+        spans = [(-self.io.offs[pt][1], self.io.ext_max - self.io.offs[pt][1]) for pt in self.pitches if pt in self.io.offs]
+        if not spans:
+            return True
+        tgt = G.target_for(st["grasp"], self.folds[st["fold"]])
+        out = -G.to_frame(np.array([st["grasp"], tgt]), self.side["pose"])[:, 1]  # distance out on the arm side
+        ok = any(all(lo + 0.01 <= d <= hi - 0.01 for d in out) for lo, hi in spans) or \
+            all(any(lo + 0.01 <= d <= hi - 0.01 for lo, hi in spans) for d in out)
+        if not ok:
+            self.log.error(f"{st['label']}: from the side stance, grasp/place {np.round(out, 3)} m out; "
+                           "arm reaches " + ", ".join(f"{lo:.2f}-{hi:.2f}" for lo, hi in spans))
+        return ok
 
     def plan_in_reach(self):
         """Every step's grasp and place point within reach, checked before the first fold (run
         131535 folded three steps and then stopped on a shoulder 0.86 m out). Fails the plan
         with how far to move the shirt, unless skip_unreachable (the tree then drops those steps)."""
-        out = [k for k in range(len(self.steps)) if not self.check_reach(k)]
+        out = [k for k in range(len(self.steps)) if not self.reach_planned(k)]
         if not out:
             return True
-        pts = [p for k in out for p in (self.steps[k]["grasp"], G.target_for(self.steps[k]["grasp"],
-                                                                             self.folds[self.steps[k]["fold"]]))]
-        far = max(-float(p[1]) for p in pts)  # distance out from the robot (plan frame y = 0 at the base)
+        far = 0.0
+        for k in out:
+            pts = np.array([self.steps[k]["grasp"], G.target_for(self.steps[k]["grasp"], self.folds[self.steps[k]["fold"]])])
+            if self.steps[k].get("stance") == "side" and self.side is not None and not self.side.get("done"):
+                pts = G.to_frame(pts, self.side["pose"])
+            far = max(far, float(np.max(-pts[:, 1])))  # distance out on the arm side
         ends = [self.io.ext_max - self.io.offs[pt][1] for pt in self.pitches if pt in self.io.offs]
         reach = max(ends) if ends else None
         labels = [self.steps[k]["label"] for k in out]
@@ -1430,6 +1488,87 @@ class FoldTask:
                 self.log.error(f"{st['label']}: {name} point {np.round(xy, 3)} unreachable at wrist pitch "
                                + " or ".join(f"{p_:.2f}" for p_ in self.pitches))
         return False
+
+    def side_clearance(self, cloud):
+        """Problems (list of str) with driving to self.side: cloth in the way of the drive along
+        the current heading, of the turn, or of the drive along the new heading."""
+        sp, problems = self.side, []
+        (tx, ty), (px, py, yaw) = sp["turn"], sp["pose"]
+        bx, by, _ = self.io.base_xy_yaw()
+        # 1. Along the current drive line (y ~ by) from here to the turn point.
+        lo, hi = sorted((bx, tx))
+        on = (cloud[:, 0] > lo - self.base_half_width) & (cloud[:, 0] < hi + self.base_half_width)
+        if on.any():
+            gap = float(np.min(np.abs(cloud[on, 1] - by)))
+            if gap < self.base_half_width + 0.02:
+                problems.append(f"cloth {gap:.2f} m from the drive line to the turn point")
+        # 2. The turn.
+        d = float(np.min(np.linalg.norm(cloud - [tx, ty], axis=1)))
+        if d < self.base_turn_radius:
+            problems.append(f"cloth {d:.2f} m from the turn point (needs {self.base_turn_radius:.2f})")
+        # 3. Along the new drive line: the standoff from the nearest cloth.
+        if self.side_standoff < self.base_half_width + 0.03:
+            problems.append(f"side_standoff {self.side_standoff:.2f} m too small for the base")
+        return problems
+
+    def reposition(self):
+        """Move from the front stance to the side stance (see G.side_stance): stow the arm, back
+        along the current heading to the turn point, turn 90 degrees, drive along the new heading
+        level with the shirt. Then re-anchor the plan frame there (so heading hold, looks and the
+        perception grid work as before), carry the fold model over, look again and register the
+        predicted shirt onto what the camera sees (corrects the odometry of the move)."""
+        if self.side is None or self.side.get("done"):
+            return True
+        io, sp = self.io, self.side
+        cloud = self._cloud()
+        problems = self.side_clearance(cloud)
+        self.ev("reposition_start", pose=sp["pose"], turn=sp["turn"], problems=problems)
+        if problems:
+            self.log.error("reposition: not enough room to move to the shirt's side: " + "; ".join(problems))
+            return False
+        self.log.info(f"reposition: to ({sp['pose'][0]:+.2f}, {sp['pose'][1]:+.2f}) heading "
+                      f"{math.degrees(sp['pose'][2]):+.0f} deg via the turn at x {sp['turn'][0]:+.2f}")
+        io._raise_clear()
+        io.send({"wrist_extension": 0.0, "joint_wrist_pitch": PITCH_DOWN, "joint_wrist_yaw": 0.0})
+        io.move_base_to_x(sp["turn"][0])
+        yaw = io.base_xy_yaw()[2]
+        io.rotate_base((sp["pose"][2] - yaw + math.pi) % (2 * math.pi) - math.pi)
+        h = np.array([math.cos(sp["pose"][2]), math.sin(sp["pose"][2])])
+        for _ in range(3):
+            b = io.base_xy_yaw()
+            d = float((np.array(sp["pose"][:2]) - b[:2]) @ h)
+            if abs(d) < 0.005:
+                break
+            io.move_base_by(d, hold=False)
+        b = io.base_xy_yaw()
+        self.ev("reposition_reached", base=b, planned=sp["pose"])
+        io.reanchor()
+        self.transform_model(lambda xy: G.to_frame(xy, b))
+        sp["done"] = True
+        # Look again and line the model up with the cloth (odometry over ~1 m and a 90 degree turn).
+        obs = self.last_obs = self.observe(purpose="reposition")
+        reg = G.register(self._cloud(), obs, *self.grid)
+        shift = math.hypot(reg["dx"], reg["dy"])
+        self.ev("reposition_register", **{k: v for k, v in reg.items() if k != "c0"}, shift=shift)
+        self.log.info(f"reposition: model vs camera IoU {reg['iou_before']:.2f} -> {reg['iou_after']:.2f} after "
+                      f"{100 * shift:.1f} cm, {math.degrees(reg['dyaw']):+.1f} deg")
+        if reg["iou_after"] > reg["iou_before"] + 0.02 and reg["iou_after"] > 0.4:
+            self.transform_model(lambda xy: G.apply_rigid(xy, reg["c0"], reg["dx"], reg["dy"], reg["dyaw"]))
+        elif reg["iou_before"] < 0.4:
+            self.log.warn("reposition: the folded shirt does not match the camera view well; the next "
+                          "grasps snap onto the observed cloth")
+        return True
+
+    def transform_model(self, f):
+        """Apply a plan-frame point map f to the fold model (unfolded cloud, fold lines, grasps)."""
+        one = lambda p: f(np.asarray(p, float)[None])[0]
+        self.flat_pts = f(self.flat_pts)
+        self.folds = [(one(a), one(b), one(c)) for a, b, c in self.folds]
+        for st in self.steps:
+            st["grasp"] = one(st["grasp"])
+        self.landmarks = {k: one(v) for k, v in self.landmarks.items()}
+        self.bev0 = G.raster(self.flat_pts, *self.grid)
+        self._save()
 
     PITCH_TURN_Z = 0.20  # m above the surface: lowest grasp-centre height for turning the wrist mid-carry
 
@@ -1523,10 +1662,12 @@ class FoldTask:
                 # the peak over the fold line, then descend on a diagonal to just above the goal, so
                 # the flap is laid down progressively as the gripper moves on. Carrying level and
                 # then lowering straight down dropped the hanging flap onto itself (run 131535: each
-                # sleeve ended as a lump). Peak = height_ratio x half the travel: the length of
-                # flap hanging from the gripper when it is over the fold line.
-                peak = max(float(io.grasp_point()[2]),
-                           place_z + self.height_ratio * 0.5 * float(np.linalg.norm(goal - grasp_xy)))
+                # sleeve ended as a lump). Peak = lay_height_ratio x half the travel (1.0 would
+                # be the whole flap hanging from the gripper over the fold line).
+                # Low on the floor (lay_height_ratio 0.3): a sleeve rises ~5 cm, not ~16.
+                io.lower_to(max(float(io.grasp_point()[2]), z_grasp + self.pickup_lift))
+                peak = max(float(io.grasp_point()[2]), place_z + 0.02,
+                           place_z + self.lay_height_ratio * 0.5 * float(np.linalg.norm(goal - grasp_xy)))
                 io.glide_to(np.r_[grasp_xy + 0.5 * (goal - grasp_xy), peak])
                 io.glide_to(np.r_[goal, place_z + 0.01])
                 io.move_to(np.r_[goal, place_z + 0.01], order="auto", tol=0.015, max_corrections=1)
@@ -1659,7 +1800,9 @@ class FoldTask:
         js = lambda a: np.asarray(a).tolist()
         doc = {
             "landmarks": {k: js(v) for k, v in getattr(self, "landmarks", {}).items()},
-            "steps": [{"label": s["label"], "grasp": js(s["grasp"]), "fold": s["fold"]} for s in self.steps],
+            "steps": [{"label": s["label"], "grasp": js(s["grasp"]), "fold": s["fold"], "stance": s.get("stance", "front")}
+                      for s in self.steps],
+            "side_stance": None if self.side is None else {k: js(v) for k, v in self.side.items() if k != "cloud_front"},
             "folds": [[js(a), js(b), js(f)] for a, b, f in self.folds],
             "executed": self.executed,
             "verify": self.log_rows,
@@ -1731,6 +1874,8 @@ def build_tree(task: FoldTask, io: StretchIO, logger):
                         return py_trees.common.Status.FAILURE
                     task.steps = keep
                 for k, st in enumerate(task.steps):
+                    if st.get("stance") == "side" and (k == 0 or task.steps[k - 1].get("stance") != "side"):
+                        folds_seq.add_child(J("Reposition", task.reposition))
                     folds_seq.add_child(S(st["label"], memory=True, children=[
                         J("CheckReach", lambda k=k: task.check_reach(k)),
                         R("RetryPickPlace", J("PickPlace", lambda k=k: task.do_step(k)), num_failures=3),
@@ -1819,7 +1964,7 @@ class FoldNode(Node):
         dp("touch_down_clear", 0.002)  # m above the touch-down stop for the lift limit and grasp height
         dp("use_fixer", False)
         dp("abort_below_iou", 0.0)
-        dp("max_steps", 7)
+        dp("max_steps", 8)
         dp("aim_looks", False)  # recompute head looks (pan/tilt) from the measured surface height
         dp("look_target", [0.19, -0.48])  # aim point (|x| toward the look's own side, y) on the surface
         dp("look_base_x", 0.62)  # base_x of the two looks on a table ...
@@ -1834,7 +1979,18 @@ class FoldNode(Node):
         dp("align_edge_target", 0.06)  # m from base to near table edge after closing the gap
         dp("align_edge_max", 0.15)  # gap above this triggers turn-drive-turn
         dp("align_turn_clearance", 0.25)  # need at least this gap to turn 90 deg without hitting the table
-        dp("shirt_angle_deg", 0.0)  # known lay-out: 0 = hem toward the robot; < -360 = search all orientations
+        dp("shirt_angle_deg", 0.0)  # lay-out turned from the expected one (deg); < -360 = search all orientations
+        # "classic" (hem toward the robot: sleeves in, sides in, hem up) | "triangle" (collar toward
+        # the robot: sleeves over from the front, then from the shirt's -x side: hem corners to the
+        # centre, tip to the collar, letter fold, bottom to top; see geometry.plan_triangle)
+        dp("fold_style", "classic")
+        dp("side_standoff", 0.25)  # m from the base centre to the nearest cloth at the side stance
+        dp("base_turn_radius", 0.27)  # m: keep cloth at least this far from the base centre while turning
+        dp("base_half_width", 0.17)  # m: base centre to its side (driving past the cloth)
+        # traj:=smooth carry: lift pickup_lift straight up, peak at lay_height_ratio x half the travel
+        # over the fold line, then a diagonal down onto the goal (low folds: the flap stays near the floor)
+        dp("lay_height_ratio", 0.3)
+        dp("pickup_lift", 0.02)
         dp("shirt_min_iou", 0.6)  # reject landmark sets whose template fit is worse
         dp("skip_unreachable", False)  # drop planned steps outside the arm's reach instead of failing
         dp("towel_size", 0.0)  # m, side of a square towel; > 0: reject detections whose sides are off by > tol

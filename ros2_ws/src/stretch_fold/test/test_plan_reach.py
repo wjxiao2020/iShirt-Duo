@@ -18,6 +18,7 @@ def _task(far_y, skip=False):
         log=types.SimpleNamespace(error=errors.append, warn=errors.append),
         ev=lambda kind, **d: events.append((kind, d)))
     t.check_reach = lambda k: -steps[k]["grasp"][1] <= 0.776
+    t.reach_planned = t.check_reach
     return t, errors, events
 
 

@@ -39,7 +39,14 @@ ARGS = {
     "table_source": "param",  # "param" (use table_z: the floor) | "measure" (head depth camera: a table)
     "table_z": "0.0",  # surface height (m) with table_source:=param; 0 = floor
     "layer_thickness": "0.002",  # real t-shirt layer
-    "max_steps": "7",
+    "max_steps": "8",
+    # triangle: lay the shirt collar toward the robot (collar ~0.20 m out from the base centre); the
+    # robot folds the sleeves, then drives to the shirt's left (-x) side for the rest (needs ~0.6 m of
+    # clear floor there). classic: hem toward the robot, the old seven-step fold.
+    "fold_style": "triangle",
+    "side_standoff": "0.25",  # m from the base centre to the cloth at the side stance
+    "lay_height_ratio": "0.3",  # carry peak / half the carry distance (lower = flatter folds)
+    "pickup_lift": "0.02",  # m straight up after the pinch, before the carry
     "viewer": "true",  # open the "Fold view" window (annotated head camera; display only)
     "aim_looks": "true",
     # Lift height for look_mode:=front on the floor: the arm hangs in the camera's view, and the lower
@@ -60,7 +67,7 @@ ARGS = {
     "height_ratio": "1.0",
     # record: check every grasp and log it, but fold anyway (the fingers cannot feel a thin sleeve and
     # the gripper camera missed held sleeves); gripper_pos: a miss re-perceives and retries
-    "grasp_check": "record",
+    "grasp_check": "none",  # its 10 cm check lift is too high for low floor folds; "record" logs it
     # Grasp check after closing at the surface, lifting grasp_check_lift and closing again:
     #  - grasp_vision:=require: held if the gripper camera sees cloth hanging from the fingertips;
     #    no usable image: kept (the fingers cannot feel a thin sleeve).
@@ -110,7 +117,9 @@ def _setup(context):
     params = {
         "table_source": lc("table_source"), "table_z": float(lc("table_z")),
         "layer_thickness": float(lc("layer_thickness")),
-        "max_steps": int(lc("max_steps")), "cloth": lc("cloth"), "towel_size": float(lc("towel_size")), "skip_unreachable": lc("skip_unreachable") == "true", "grasp_dz": float(lc("grasp_dz")), "segment": lc("segment"), "align_base": lc("align_base") == "true",
+        "max_steps": int(lc("max_steps")), "fold_style": lc("fold_style"),
+        "side_standoff": float(lc("side_standoff")), "lay_height_ratio": float(lc("lay_height_ratio")),
+        "pickup_lift": float(lc("pickup_lift")), "cloth": lc("cloth"), "towel_size": float(lc("towel_size")), "skip_unreachable": lc("skip_unreachable") == "true", "grasp_dz": float(lc("grasp_dz")), "segment": lc("segment"), "align_base": lc("align_base") == "true",
         "aim_looks": lc("aim_looks") == "true", "look_mode": lc("look_mode"), "front_look_lift": float(lc("front_look_lift")), "use_fixer": lc("use_fixer") == "true", "traj": lc("traj"),
         "height_ratio": float(lc("height_ratio")), "grasp_check": lc("grasp_check"),
         "grasp_held_margin": float(lc("grasp_held_margin")), "out_dir": str(out), "record": True,

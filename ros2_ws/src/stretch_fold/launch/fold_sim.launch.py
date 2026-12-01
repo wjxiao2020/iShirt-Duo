@@ -57,6 +57,7 @@ def _setup(context):
                     parameters=[{"out_dir": out, "max_steps": int(lc("max_steps")),
                                  "use_fixer": lc("use_fixer") == "true", "traj": lc("traj"),
                                  "height_ratio": float(lc("height_ratio")), "grasp_check": lc("grasp_check"),
+                                 "fold_style": lc("fold_style"),
                                  "table_source": lc("table_source"), "reach_pitch": float(lc("reach_pitch")),
                                  "record": True, "meta_shirt": "sim", "meta_surface": "sim", "meta_operator": "",
                                  "meta_notes": lc("notes") + (" " if lc("notes") else "") + f"shirt_args={lc('shirt_args')!r}"}])
@@ -78,7 +79,9 @@ def generate_launch_description():
         DeclareLaunchArgument("fold_node", default_value="true", choices=["true", "false"]),
         DeclareLaunchArgument("use_fixer", default_value="false", choices=["true", "false"]),
         DeclareLaunchArgument("shirt_args", default_value="", description="sim_driver shirt args, e.g. '--yaw 10'"),
-        DeclareLaunchArgument("max_steps", default_value="7"),
+        DeclareLaunchArgument("max_steps", default_value="8"),
+        DeclareLaunchArgument("fold_style", default_value="classic", choices=["classic", "triangle"],
+                              description="triangle: lay the shirt collar toward the robot (shirt_args:=\"--yaw 180\")"),
         DeclareLaunchArgument("tag", default_value="latest", description="output dir sim/out/ros/<tag>"),
         DeclareLaunchArgument("traj", default_value="flat", choices=["flat", "smooth", "gfold"], description="carry path"),
         DeclareLaunchArgument("height_ratio", default_value="1.0", description="g-fold peak height / grasp distance from the fold line"),

@@ -1,0 +1,171 @@
+"""fold_style:=triangle: the eight-step plan, the side stance and model registration (no ROS)."""
+
+import numpy as np
+import pytest
+
+from stretch_fold import geometry as G
+
+RES = 0.003
+GX, GY = (-0.8, 0.8), (-1.2, 0.0)
+W, H = 0.50, 0.55  # body width, hem to shoulders
+COLLAR_Y = -0.20  # collar edge toward the robot
+
+
+def shirt_pts():
+    """Plan-frame points of a flat tee laid collar toward the robot (robot at y = 0)."""
+    xs, ys = np.arange(*GX, RES), np.arange(*GY, RES)
+    X, Y = np.meshgrid(xs, ys)
+    hem_y = COLLAR_Y - H
+    body = (np.abs(X) <= W / 2) & (Y <= COLLAR_Y) & (Y >= hem_y)
+    # Short sleeves: 0.16 m out from each side, 0.14 m deep, next to the shoulders.
+    sleeves = (np.abs(X) > W / 2) & (np.abs(X) <= W / 2 + 0.16) & (Y <= COLLAR_Y - 0.02) & (Y >= COLLAR_Y - 0.16)
+    m = body | sleeves
+    return np.c_[X[m], Y[m]], m
+
+
+def landmarks():
+    hem_y = COLLAR_Y - H
+    return {"hem_left": [-W / 2, hem_y], "hem_right": [W / 2, hem_y],
+            "shoulder_left": [-W / 2 + 0.03, COLLAR_Y], "shoulder_right": [W / 2 - 0.03, COLLAR_Y],
+            "armpit_left": [-W / 2, COLLAR_Y - 0.16], "armpit_right": [W / 2, COLLAR_Y - 0.16],
+            "sleeve_left_top": [-W / 2 - 0.16, COLLAR_Y - 0.02], "sleeve_right_top": [W / 2 + 0.16, COLLAR_Y - 0.02],
+            "sleeve_left_end": [-W / 2 - 0.16, COLLAR_Y - 0.09], "sleeve_right_end": [W / 2 + 0.16, COLLAR_Y - 0.09]}
+
+
+def test_axes_point_from_hem_to_shoulders():
+    c, u, v, w, h = G.shirt_axes(landmarks())
+    assert u == pytest.approx([1, 0]) and v == pytest.approx([0, 1])
+    assert w == pytest.approx(W) and h == pytest.approx(H)
+
+
+def test_plan_has_eight_steps_front_then_side():
+    steps, folds = G.plan_triangle(landmarks())
+    assert len(steps) == 8 and len(folds) == 8
+    assert [s["stance"] for s in steps] == ["front"] * 2 + ["side"] * 6
+    assert steps[0]["grasp"][0] < 0 < steps[1]["grasp"][0]  # left sleeve first
+
+
+def test_hem_corners_meet_on_the_centre_line_half_the_width_up():
+    steps, folds = G.plan_triangle(landmarks())
+    hem_y = COLLAR_Y - H
+    for k in (2, 3):
+        t = G.target_for(steps[k]["grasp"], folds[steps[k]["fold"]])
+        assert t[0] == pytest.approx(0.0, abs=0.025)
+        assert t[1] - hem_y == pytest.approx(W / 2, abs=0.025)
+
+
+def test_tip_goes_to_the_collar_and_the_fold_ends_small():
+    steps, folds = G.plan_triangle(landmarks())
+    tip = G.target_for(steps[4]["grasp"], folds[steps[4]["fold"]])
+    assert tip == pytest.approx([0.0, COLLAR_Y], abs=0.02)
+    pts, _ = shirt_pts()
+    out = G.apply_folds(pts, folds)
+    w, h = np.ptp(out[:, 0]), np.ptp(out[:, 1])
+    assert w == pytest.approx(W / 3, abs=0.04)  # letter fold: a third of the width
+    assert h == pytest.approx(H / 4, abs=0.04)  # halved twice
+
+
+def test_side_stance_is_left_of_the_shirt_heading_along_it():
+    steps, folds = G.plan_triangle(landmarks())
+    pts, _ = shirt_pts()
+    cloud = G.apply_folds(pts, folds[:2])
+    sp = G.side_stance(cloud, np.array([1.0, 0.0]), 0.25)
+    x, y, yaw = sp["pose"]
+    assert x == pytest.approx(cloud[:, 0].min() - 0.25, abs=1e-6)
+    assert yaw == pytest.approx(np.pi / 2)
+    assert sp["turn"] == pytest.approx((x, 0.0))
+    # In the side frame the whole shirt is on the arm side (y < 0), 0.25 m and more out.
+    local = G.to_frame(cloud, sp["pose"])
+    assert -local[:, 1].max() == pytest.approx(0.25, abs=1e-6)
+    assert -local[:, 1].min() == pytest.approx(sp["far"], abs=1e-6)
+
+
+def test_register_recovers_an_odometry_error():
+    pts, m = shirt_pts()
+    obs = G.raster(G.apply_rigid(pts, pts.mean(0), 0.04, -0.03, np.radians(3)), GX, GY, RES)
+    reg = G.register(pts, obs, GX, GY, RES)
+    assert reg["dx"] == pytest.approx(0.04, abs=0.006) and reg["dy"] == pytest.approx(-0.03, abs=0.006)
+    assert np.degrees(reg["dyaw"]) == pytest.approx(3, abs=1.01)
+    assert reg["iou_after"] > reg["iou_before"] + 0.2
+
+
+fold_node = pytest.importorskip("stretch_fold.fold_node")
+
+
+class Base:
+    """Fake base in the plan frame: move_base_to_x / rotate_base / move_base_by as the real ones."""
+
+    def __init__(self):
+        self.x = self.y = self.yaw = 0.0
+        self.calls, self.anchored = [], None
+
+    def base_xy_yaw(self):
+        if self.anchored is None:
+            return np.array([self.x, self.y, self.yaw])
+        return np.r_[G.to_frame(np.array([[self.x, self.y]]), self.anchored)[0], self.yaw - self.anchored[2]]
+
+    def move_base_to_x(self, x):
+        self.calls.append(("to_x", x))
+        self.x = x
+
+    def rotate_base(self, a):
+        self.calls.append(("rotate", a))
+        self.yaw += a
+
+    def move_base_by(self, d, hold=True):
+        self.calls.append(("by", d, hold))
+        self.x += d * np.cos(self.yaw)
+        self.y += d * np.sin(self.yaw)
+
+    def reanchor(self):
+        self.anchored = (self.x, self.y, self.yaw)
+
+
+def _task():
+    io = Base()
+    io._raise_clear = lambda: None
+    io.send = lambda joints, **kw: io.calls.append(("send", tuple(joints)))
+    t = object.__new__(fold_node.FoldTask)
+    t.io, t.grid = io, (GX, GY, RES)
+    t.log = type("L", (), {"info": lambda *a: None, "warn": lambda *a: None, "error": lambda *a: None})()
+    t.ev = lambda kind, **d: None
+    t.out, t.side_standoff, t.base_turn_radius, t.base_half_width = None, 0.25, 0.27, 0.17
+    t.landmarks = landmarks()
+    t.steps, t.folds = G.plan_triangle(t.landmarks)
+    t.flat_pts, _ = shirt_pts()
+    t.folds_done = [0, 1]
+    cloud = t._cloud()
+    t.side = G.side_stance(cloud, np.array([1.0, 0.0]), 0.25)
+    t.observe = lambda purpose: G.raster(t._cloud(), GX, GY, RES)  # camera sees the model exactly
+    return t, io
+
+
+def test_reposition_backs_up_turns_and_drives_alongside():
+    t, io = _task()
+    before = G.apply_folds(t.flat_pts, [t.folds[i] for i in t.folds_done])
+    assert t.reposition() is True
+    kinds = [c[0] for c in io.calls if c[0] != "send"]
+    assert kinds[:2] == ["to_x", "rotate"] and kinds[2] == "by"
+    assert io.calls[[c[0] for c in io.calls].index("rotate")][1] == pytest.approx(np.pi / 2)
+    assert (io.x, io.y) == pytest.approx(t.side["pose"][:2], abs=1e-6)
+    # The model now lives in the new frame: the shirt is on the arm side, 0.25 m out and more.
+    after = t._cloud()
+    assert -after[:, 1].max() == pytest.approx(0.25, abs=0.01)
+    assert np.ptp(after[:, 0]) == pytest.approx(np.ptp(before[:, 1]), abs=0.01)  # its length runs along the base
+    assert t.side["done"]
+
+
+def test_reposition_refuses_when_cloth_blocks_the_turn():
+    t, io = _task()
+    t.base_turn_radius = 0.60
+    assert t.reposition() is False
+    assert not [c for c in io.calls if c[0] in ("to_x", "rotate", "by")]
+
+
+def test_collar_first_checks():
+    L = {k: np.array(v) for k, v in landmarks().items()}
+    L["collar_center"] = np.array([0.0, COLLAR_Y - 0.03])
+    assert fold_node.shirt_problems(L, collar_first=True) == []
+    assert "hem is not nearer" in fold_node.shirt_problems(L, collar_first=False)[0]
+    flat = dict(L, hem_right=L["hem_left"] + [0.01, 0])  # collapsed hem (run 133209)
+    assert "hem 1 cm wide" in fold_node.shirt_problems(flat, collar_first=True)[0]

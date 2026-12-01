@@ -387,6 +387,11 @@ def _landmarks_canonical(c, pts):
     lm = (x > sl[0] + 0.06) & (x < col_x - 0.06)
     rm = (x < sr[0] - 0.06) & (x > col_x + 0.06)
     out = {"hem_left": hem_l, "hem_right": hem_r, "sleeve_left_end": sl, "sleeve_right_end": sr}
+    # Sleeve top corners (end edge, shoulder side): the contour point within 8 cm of each sleeve
+    # end that is farthest out and up (toward the collar, -y) at 45 degrees.
+    near_l, near_r = x < sl[0] + 0.08, x > sr[0] - 0.08
+    out["sleeve_left_top"] = pts[near_l][np.argmax(-x[near_l] - y[near_l])]
+    out["sleeve_right_top"] = pts[near_r][np.argmax(x[near_r] - y[near_r])]
     # No contour between a sleeve and the collar (a bad mask or collar): leave that shoulder out,
     # the caller rejects the set as incomplete.
     if lm.any():
