@@ -8,7 +8,7 @@ bottom. When a step fails, write it in the failure log (section 9) before you fi
 - [ ] Battery charged; charger unplugged (the cable snags when the base moves).
 - [ ] One person keeps the run-stop button in reach all session. Press it to freeze the motors, press again to release.
 - [ ] Floor clear on the arm side: about 1 m out from the arm side and 0.7 m along the base each way.
-- [ ] Shirt flat, hem toward the robot, hem ~0.25 m out from the base centre, shoulders within 0.77 m.
+- [ ] Shirt flat, hem toward the robot, hem ~0.20 m out from the base centre (just clear of the base), shoulders within 0.77 m.
       A colour that contrasts with the floor helps segmentation.
 
 ```
@@ -16,7 +16,7 @@ bottom. When a step fails, write it in the failure log (section 9) before you fi
         <-----------[ Stretch ]----------->
                         |  arm side
    0.12 m  ............ | ............   reach band starts (wrist down)
-   0.25 m  ......  [ hem ======= ]  ...  hem here
+   0.20 m  ......  [ hem ======= ]  ...  hem here, just clear of the base
                    [   shirt     ]
    0.77 m  ......  [ shoulders   ]  ...  max reach (wrist pitched forward)
 ```
@@ -131,7 +131,7 @@ Stages print in order: `PositionMode`, `CalibrateGripper`, `MeasureTable` (uses 
 floor), `CalibrateReach`, `TouchDown` (skipped), `Perceive`, `Plan`, then one block per fold step. Success: the
 launch ends with the run status, then a `[push_runs]` line.
 
-Variants: towel `cloth:=towel`; thick carpet `table_z:=0.015`; steps out of reach `skip_unreachable:=true`.
+Variants: towel `cloth:=towel`; the arm hides the cloth nearest the robot in the first look: `front_look_lift:=0.15` (default 0.20; raise it if the arm touches anything on the way down); thick carpet `table_z:=0.015`; steps out of reach `skip_unreachable:=true`.
 
 - [ ] Read the push line. `[push_runs] pushed`: done. `NOT pushed`: expected on a fresh clone without
       GitHub credentials. The run is safe on the robot; note it and keep going (section 7 pushes it).
@@ -168,7 +168,7 @@ git credential-cache exit
 | `stretch_robot_home.py`: robot in use | `stretch_free_robot_process.py`, then home again. |
 | Fold launch waits forever at `PositionMode` | Driver not running or crashed: check window 1, restart it. |
 | `Perceive` fails or finds no shirt | Check `segment_obs*.jpg` in the run folder (red = cloth). Use a shirt that contrasts with the floor, smooth it, move it inside the reach band. |
-| `CheckReach` fails | Shirt too far out: move it closer (hem ~0.25 m out) or add `skip_unreachable:=true`. |
+| `CheckReach` fails | Shirt too far out: move it closer (hem ~0.20 m out) or add `skip_unreachable:=true`. |
 | Gripper pinches carpet or misses the cloth | Adjust `grasp_dz` in 3 mm steps: lower to bite deeper, higher if it drags the floor. |
 | `joint_lift contact detected` | Something under the arm: clear the floor under the retracted gripper and re-run. |
 | Base drives or turns before the first look | Should not happen since `AnchorHere`: check the `anchor:` log line; restart window 1 (driver) as a fallback. |

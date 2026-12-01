@@ -715,7 +715,18 @@ class StretchIO:
         # -0.8 (not -1.0) on the real robot: at -1.0 the gripper stalled against the lift carriage.
         yaw = self.look_yaw if self.look_yaw is not None else (1.57 if base_x > 0 else -0.8)
         self.send({"joint_wrist_pitch": 0.0, "joint_wrist_yaw": yaw})
-        self.send({"joint_lift": self.look_lift, "joint_head_pan": pan, "joint_head_tilt": tilt}, duration=2.0)
+        q = self.joint("joint_lift")
+        try:  # a low look lift is a long drop: go at DROP_SPEED, and stop on contact rather than fail
+            self.send({"joint_lift": self.look_lift, "joint_head_pan": pan, "joint_head_tilt": tilt},
+                      duration=max(2.0, (q - self.look_lift) / self.DROP_SPEED))
+        except Contact as c:
+            if c.joint != "joint_lift" or self.look_lift >= q:
+                raise
+            self.log.warn(f"look: lift stopped on contact at {self.joint('joint_lift'):.3f} "
+                          f"(look_lift {self.look_lift:.3f}); looking from there")
+            self.ev("look_lift_contact", lift=self.joint("joint_lift"), look_lift=self.look_lift)
+            self.send({"joint_lift": self.joint("joint_lift") + 0.02})  # off whatever it touched
+            self.send({"joint_head_pan": pan, "joint_head_tilt": tilt}, duration=2.0)
 
     def head_look(self, base_x, pan, tilt):
         """Aim the head (arm stowed), wait until still, grab RGB."""
@@ -1671,7 +1682,7 @@ class FoldNode(Node):
         dp("look_mode", "sides")  # "sides": two looks from base_x +-look_base_x | "front": one look from the
         #                          parking spot (no driving: no odometry drift between looking and grasping)
         dp("front_look_target_y", -0.52)  # aim point (plan y) of the front look
-        dp("front_look_lift", 0.35)  # arm height for a front look at a low surface: below the line of sight
+        dp("front_look_lift", 0.20)  # arm height for a front look at a low surface: low, so it hides less of the cloth
         dp("align_base", True)  # AlignToTable: square up to the table edge and close the gap before folding
         dp("align_angle_tol_deg", 1.5)
         dp("align_edge_target", 0.06)  # m from base to near table edge after closing the gap

@@ -39,6 +39,9 @@ ARGS = {
     "max_steps": "7",
     "viewer": "true",  # open the "Fold view" window (annotated head camera; display only)
     "aim_looks": "true",
+    # Lift height for look_mode:=front on the floor: the arm hangs in the camera's view, and the lower
+    # it is, the less of the cloth near the robot it hides (0.35 hid the hem on 2026-12-01).
+    "front_look_lift": "0.20",
     "look_mode": "sides",  # "sides" (two looks, base drives +-0.6/0.9 m) | "front" (one look from the parking spot)  # aim the two head looks from the measured surface height (table or floor)
     "align_base": "true",  # square up to the table edge / close the gap before folding
     "grasp_dz": "0.012",  # grasp-centre height above the cloth top (m); on carpet/floor try -0.004
@@ -103,7 +106,7 @@ def _setup(context):
         "table_source": lc("table_source"), "table_z": float(lc("table_z")),
         "layer_thickness": float(lc("layer_thickness")),
         "max_steps": int(lc("max_steps")), "cloth": lc("cloth"), "towel_size": float(lc("towel_size")), "skip_unreachable": lc("skip_unreachable") == "true", "grasp_dz": float(lc("grasp_dz")), "segment": lc("segment"), "align_base": lc("align_base") == "true",
-        "aim_looks": lc("aim_looks") == "true", "look_mode": lc("look_mode"), "use_fixer": lc("use_fixer") == "true", "traj": lc("traj"),
+        "aim_looks": lc("aim_looks") == "true", "look_mode": lc("look_mode"), "front_look_lift": float(lc("front_look_lift")), "use_fixer": lc("use_fixer") == "true", "traj": lc("traj"),
         "height_ratio": float(lc("height_ratio")), "grasp_check": lc("grasp_check"),
         "grasp_held_margin": float(lc("grasp_held_margin")), "out_dir": str(out), "record": True,
         "pinch_calibration": lc("pinch_calibration") == "true", "grasp_check_lift": float(lc("grasp_check_lift")),

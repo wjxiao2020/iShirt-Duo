@@ -288,3 +288,14 @@ def test_touch_down_drops_slowly_from_the_work_pose():
     _io(lift).touch_down(floor_z=0.0)
     first_drop = lift.durations[lift.goals.index(pytest.approx(0.182))]
     assert first_drop >= (0.98 - 0.182) / fold_node.StretchIO.DROP_SPEED - 0.01
+
+
+def test_low_look_stops_on_contact_and_still_aims_the_head():
+    lift = TimedLift(stop=0.27)  # something under the arm above the 0.20 look lift
+    io = _io(lift)
+    io.move_base_to_x = lambda x: None
+    io.look_lift, io.look_yaw = 0.20, 1.57
+    io.aim_head(0.0, -1.59, -1.19)
+    assert lift.q == pytest.approx(0.29)  # stopped at 0.27, backed off 2 cm
+    drop = lift.durations[lift.goals.index(pytest.approx(0.20))]
+    assert drop >= (0.98 - 0.20) / fold_node.StretchIO.DROP_SPEED - 0.01
