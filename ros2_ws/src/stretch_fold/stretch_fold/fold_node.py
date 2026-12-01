@@ -1755,6 +1755,30 @@ class FoldTask:
 
     PITCH_TURN_Z = StretchIO.TURN_DOWN_Z  # m above the surface: lowest grasp-centre height for turning the wrist mid-carry
 
+    PLACE_SHORT_MAX = 0.05  # m: a place point past reach may land this much short of the target, no more
+    REACH_STEP = 0.005
+
+    def place_goal(self, grasp_xy, target_xy, goal, pitch, z):
+        """The place point the arm can actually reach at `pitch`: the overshoot goal if it is in
+        reach, else the farthest point back along goal -> target -> grasp that is, up to
+        PLACE_SHORT_MAX short of the target. None if even that is out of reach.
+        Run 141120: the reach check passed the target, the 2 cm overshoot past it needed
+        extension 0.532 (> 0.52 + 0.01), the glide raised mid-carry and the sleeve dropped."""
+        grasp_xy, target_xy, goal = (np.asarray(v, float) for v in (grasp_xy, target_xy, goal))
+        ok = lambda xy: self.io.reachable(np.r_[xy, z], margin=0.01, pitch=pitch)
+        if ok(goal):
+            return goal
+        over = float(np.linalg.norm(goal - target_xy))
+        back = (target_xy - goal) / over if over > 1e-9 else np.zeros(2)
+        travel = target_xy - grasp_xy
+        d = travel / max(float(np.linalg.norm(travel)), 1e-9)
+        for i in range(1, int(round((over + self.PLACE_SHORT_MAX) / self.REACH_STEP)) + 1):
+            s = i * self.REACH_STEP
+            xy = goal + s * back if s <= over else target_xy - (s - over) * d
+            if ok(xy):
+                return xy
+        return None
+
     def pick_place(self, grasp_xy, target_xy, label, kind="step", low=False):
         """low=True grasps at single-layer height whatever the fold model predicts (used on the
         retry after an empty grasp: a pinch closed above the cloth is the usual cause)."""
@@ -1777,6 +1801,17 @@ class FoldTask:
         z_grasp = self.grasp_z(n_grasp, pitch)
         stack_top = self.table_z + (0.004 + (n_goal - 1) * self.layer_t if n_goal >= 1 else 0.0)
         place_z = max(self.table_z + self.place_height, stack_top + 0.012)
+        # Decide where the place ends before the gripper closes: never find out mid-carry.
+        reach_goal = self.place_goal(grasp_xy, target_xy, goal, place_pitch, place_z + 0.01)
+        if reach_goal is None:
+            raise Unreachable(f"{label}: place {np.round(target_xy, 3)} more than "
+                              f"{100*self.PLACE_SHORT_MAX:.0f} cm past reach at wrist pitch {place_pitch:.2f}")
+        if np.linalg.norm(reach_goal - goal) > 1e-6:
+            short = float((goal - reach_goal) @ (travel / dist)) - self.overshoot
+            self.log.warn(f"{label}: place point past reach; placing at the reach limit "
+                          + (f"{100*short:.1f} cm short of the target" if short > 0 else "with less overshoot"))
+            self.ev("place_clipped", step=label, goal=goal, clipped=reach_goal, short_cm=round(100 * short, 1))
+            goal = reach_goal
         # Approach / leave height: just above the cloth on the floor (Sean: the arm went far higher
         # than it needs to), 10 cm on a table.
         low = self.table_z < self.low_z
@@ -1869,6 +1904,16 @@ class FoldTask:
                 # dragging the flap flat across the cloth on side folds (towel fold 1, shirt sleeves).
                 carry(np.r_[goal, place_z + 0.03], last=True, order="auto", max_corrections=3)
             io.lower_to(place_z, allow_contact=True)
+        except GraspMiss:
+            raise
+        except Exception:
+            # A carry that fails holding the cloth: put it down where the gripper is before letting
+            # go, not drop it from carry height (run 141120 opened 7.5 cm up, 16 cm short).
+            try:
+                io.lower_to(place_z, allow_contact=True)
+            except Exception as e:  # noqa: BLE001
+                self.log.warn(f"{label}: could not lower before releasing: {e}")
+            raise
         finally:
             io.gripper(False)  # always let go, even on a motion error
             try:  # never let logging hide the motion error that got us here
