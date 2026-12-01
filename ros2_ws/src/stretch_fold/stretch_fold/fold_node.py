@@ -1518,13 +1518,37 @@ class FoldTask:
         """A side-stance step while the robot is still at the front stance (reach not known yet)."""
         return self.steps[k].get("stance") == "side" and self.side is not None and not self.side.get("done")
 
+    def reach_shortfall(self, xy):
+        """How far (m) xy is past the arm's reach from where the base is now, at the best wrist
+        pitch (<= 0 when in reach): the distance to move the shirt toward the robot."""
+        z = self.table_z + 0.03
+        need = [self.io.ik(np.r_[xy, z], pt)[1] - self.io.ext_max for pt in self.pitches if pt in self.io.offs]
+        return min(need) if need else None
+
+    def stop_for_required(self, k):
+        """A step the rest of the fold is laid on (triangle hem corners) is out of reach: fail with
+        how far to move the shirt, never skip it (run 142757 skipped step 4 and the tip, thirds and
+        final fold went onto half a triangle)."""
+        st = self.steps[k]
+        tgt = G.target_for(st["grasp"], self.folds[st["fold"]])
+        far = [v for v in (self.reach_shortfall(st["grasp"]), self.reach_shortfall(tgt)) if v is not None]
+        move = f"move the shirt {100 * max(far) + 3:.0f} cm toward the robot" if far and max(far) > 0 \
+            else "move the shirt toward the robot"
+        self.log.error(f"{st['label']} is out of reach and the later folds depend on it: stopping. "
+                       f"{move} and run again.")
+        self.ev("required_step_unreachable", step=st["label"], shortfall_m=max(far) if far else None)
+        return False
+
     def check_reach_or_skip(self, k):
         """CheckReach: with skip_unreachable, a step out of reach from where the robot is now is
-        skipped (do_step and verify pass it through) instead of failing the fold."""
+        skipped (do_step and verify pass it through) instead of failing the fold. A required step
+        (see stop_for_required) is never skipped."""
         if self.check_reach(k):
             return True
         if not self.skip_unreachable:
             return False
+        if self.steps[k].get("required"):
+            return self.stop_for_required(k)
         self.skipped_steps.add(k)
         self.log.warn(f"skip_unreachable: skipping {self.steps[k]['label']}")
         self.ev("step_skipped", step=self.steps[k]["label"])
@@ -2068,8 +2092,8 @@ class FoldTask:
         js = lambda a: np.asarray(a).tolist()
         doc = {
             "landmarks": {k: js(v) for k, v in getattr(self, "landmarks", {}).items()},
-            "steps": [{"label": s["label"], "grasp": js(s["grasp"]), "fold": s["fold"], "stance": s.get("stance", "front")}
-                      for s in self.steps],
+            "steps": [{"label": s["label"], "grasp": js(s["grasp"]), "fold": s["fold"], "stance": s.get("stance", "front"),
+                       **({"required": True} if s.get("required") else {})} for s in self.steps],
             # After Reposition, landmarks/steps/folds are in the side-stance frame; reanchor_pose and
             # registration map the earlier (front) frame onto it.
             "side_stance": None if self.side is None else {k: js(v) if not isinstance(v, dict) else v
@@ -2136,6 +2160,10 @@ def build_tree(task: FoldTask, io: StretchIO, logger):
                     # from here (check_reach logs which point), and run the rest. Side-stance steps
                     # are only estimated before the move: CheckReach skips them there if need be.
                     keep = [st for k, st in enumerate(task.steps) if task.later_side_step(k) or task.reach_planned(k)]
+                    dropped = [k for k, st in enumerate(task.steps) if st not in keep]
+                    if any(task.steps[k].get("required") for k in dropped):
+                        task.stop_for_required(next(k for k in dropped if task.steps[k].get("required")))
+                        return py_trees.common.Status.FAILURE
                     skipped = [st["label"] for st in task.steps if st not in keep]
                     if skipped:
                         logger.warning(f"skip_unreachable: skipping {len(skipped)} of {len(task.steps)} steps: "

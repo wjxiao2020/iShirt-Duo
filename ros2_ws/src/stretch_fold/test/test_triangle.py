@@ -286,3 +286,24 @@ def test_near_polyline_masks_the_gripper_only():
     m = G.raster(np.array([[0.07, -0.11], [0.0, -0.40]]), GX, GY, RES)
     kept = m & ~near
     assert kept.sum() == 1 and G.mask_points(kept, GX, GY, RES)[0][1] == pytest.approx(-0.40, abs=RES)
+
+
+def test_hem_corners_are_required():
+    steps, _ = G.plan_triangle(landmarks())
+    assert [k for k, st in enumerate(steps) if st.get("required")] == [2, 3]
+
+
+def test_unreachable_hem_corner_stops_instead_of_skipping():
+    """Run 142757: step 4 skipped, then the tip, thirds and last fold went onto half a triangle."""
+    t, io = _task()
+    t.skip_unreachable, t.skipped_steps, t.side["done"] = True, set(), True
+    errors = []
+    t.log.error = lambda msg: errors.append(msg)
+    t.check_reach = lambda k: k != 3  # far hem corner out of reach
+    t.reach_shortfall = lambda xy: 0.05
+    assert t.check_reach_or_skip(3) is False
+    assert 3 not in t.skipped_steps
+    assert "move the shirt 8 cm toward the robot" in errors[-1]
+    assert t.check_reach_or_skip(6) is True  # a later step that is not required still skips
+    t.check_reach = lambda k: False
+    assert t.check_reach_or_skip(6) is True and 6 in t.skipped_steps

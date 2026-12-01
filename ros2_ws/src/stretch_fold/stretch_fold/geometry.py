@@ -236,7 +236,10 @@ def plan_triangle(L, inset=0.015):
         ("7/8 Right third over", at(0.5 * W - inset, 0.5 * H + inset), 6),
         ("8/8 Bottom up to the top", at(0, 0.5 * H + inset), 7),
     ]
-    steps += [{"label": lab, "grasp": g, "fold": f, "stance": "side"} for lab, g, f in side]
+    # Steps 3-4 make the triangle every later fold is laid on: without one of them the rest folds a
+    # half-made shape, so they are never skipped (skip_unreachable), the fold stops instead.
+    steps += [{"label": lab, "grasp": g, "fold": f, "stance": "side", **({"required": True} if f in (2, 3) else {})}
+              for lab, g, f in side]
     return steps, folds
 
 
