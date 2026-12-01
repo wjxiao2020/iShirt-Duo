@@ -321,3 +321,42 @@ def test_real_arm_contact_raises():
     with pytest.raises(fold_node.Contact):
         io.send({"wrist_extension": 0.3}, settle=False)
     assert "contact_retry" not in io.events
+
+
+class Arm(Lift):
+    """Arm that stops retracting at `stop` with a contact abort."""
+
+    def __init__(self, ext=0.45, stop=0.055):
+        super().__init__(q=0.98)
+        self.ext, self.stop, self.sent = ext, stop, []
+
+    def execute(self, goal):
+        j = dict(zip(goal.trajectory.joint_names, goal.trajectory.points[0].positions))
+        self.sent.append(j)
+        if "wrist_extension" in j:
+            if j["wrist_extension"] < self.stop:
+                self.ext = self.stop
+                return (False, 6, 100, "wrist_extension contact detected.", 3.5)
+            self.ext = j["wrist_extension"]
+        return OK
+
+
+def _arm_io(arm):
+    io = _io(arm, None)
+    io._execute = arm.execute
+    io.joint = lambda name: arm.ext if name == "wrist_extension" else arm.q
+    return io
+
+
+def test_retract_stopped_near_the_end_counts_as_stowed():
+    arm = Arm(stop=0.055)
+    io = _arm_io(arm)
+    io.send({"wrist_extension": 0.0, "joint_wrist_pitch": -1.57, "joint_wrist_yaw": 0.0})
+    assert "retract_short" in io.events
+    assert arm.sent[-1] == {"joint_wrist_pitch": -1.57, "joint_wrist_yaw": 0.0}  # rest of the goal still sent
+
+
+def test_retract_stopped_far_out_still_raises():
+    io = _arm_io(Arm(stop=0.20))
+    with pytest.raises(fold_node.Contact):
+        io.send({"wrist_extension": 0.0, "joint_wrist_pitch": -1.57})

@@ -26,3 +26,8 @@ def test_fingers_at_empty_close_count_as_empty():
 def test_check_off_or_uncalibrated_gives_no_verdict():
     assert fold_node.FoldTask.holding(_task(finger=-0.063, mode="none")) is None
     assert fold_node.FoldTask.holding(_task(finger=-0.063, empty=None)) is None
+
+
+def test_record_mode_still_checks():
+    assert fold_node.FoldTask.holding(_task(finger=-0.240, mode="record")) is False
+    assert fold_node.FoldTask.holding(_task(finger=-0.063, mode="record")) is True

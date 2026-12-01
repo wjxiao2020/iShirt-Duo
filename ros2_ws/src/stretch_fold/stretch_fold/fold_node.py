@@ -227,6 +227,7 @@ class StretchIO:
     LOOSE_JOINTS = {"joint_wrist_yaw", "joint_wrist_pitch", "joint_wrist_roll", "joint_head_pan", "joint_head_tilt"}
     LOOSE_TOL = 0.1  # rad
     ARM_MIN = 0.01  # m: lowest wrist_extension ever commanded (0.0 is the end stop)
+    RETRACT_OK = 0.10  # m: a retract stopped by contact detection this close to the end stop is stowed
     STALE_CONTACT_S = 0.3  # a lift/arm contact abort this fast, with the joint unmoved, is a leftover flag
     CONTACT_RETRIES_UP = 4  # re-sends of a lift goal away from the floor after a stale contact abort
     CONTACT_RETRIES_DOWN = 1  # ... toward the floor (there the contact may be real: resting on it)
@@ -310,6 +311,18 @@ class StretchIO:
                           f"(still at {q1:.3f}); re-sending in {wait:.1f} s")
             self.ev("contact_retry", joints=joints, joint=cj, attempt=attempt + 1, lift=q1, up=up, wait=wait)
             time.sleep(wait)
+        if not ok and cj == "wrist_extension" and joints["wrist_extension"] <= self.ARM_MIN + 1e-6:
+            # Retracting to the end stop, the arm's contact detection trips a few cm short (seen
+            # at 4.5 cm, lift high, nothing in the way). That is stowed: finish the rest of the goal.
+            ext = self._joint_now("wrist_extension")
+            if ext is not None and ext <= self.RETRACT_OK:
+                self.log.warn(f"arm stopped retracting at {ext:.3f} m (contact detection); counting it as retracted")
+                self.ev("retract_short", ext=ext, joints=joints)
+                rest = {k: v for k, v in joints.items() if k != "wrist_extension"}
+                if rest:
+                    self.send(rest, duration=duration, settle=settle,
+                              speed=None if speed is None else {k: speed[k] for k in rest})
+                return
         if not ok:
             # Wrist/head goal that timed out just short of its target (a cable or the robot's own
             # lift can hold the wrist a few degrees off): close enough to keep going.
@@ -991,7 +1004,7 @@ class FoldTask:
     # ---- grasp check
     def calibrate_gripper(self):
         """Close the gripper in the air and record where the fingers stop with nothing in them."""
-        if self.grasp_check != "gripper_pos":
+        if self.grasp_check not in ("gripper_pos", "record"):
             return True
         self.io.gripper(True)
         self.grip_empty = self.io.gripper_pos()
@@ -1137,7 +1150,7 @@ class FoldTask:
         grasp_vision:=require: the camera decides; with no usable image the grasp is kept (the fingers
         cannot rule out thin cloth). log: the fingers decide, the camera is only recorded. none: fingers."""
         self.last_grasp_reason = None
-        if self.grasp_check != "gripper_pos" or self.grip_empty is None:
+        if self.grasp_check not in ("gripper_pos", "record") or self.grip_empty is None:
             return None
         self.io.gripper(True)
         q = self.io.gripper_pos()
@@ -1316,6 +1329,18 @@ class FoldTask:
                 sh_y = 0.5 * (det["shoulder_left"][1] + det["shoulder_right"][1])
                 if not hem_y > sh_y:  # robot at y=0: the hem must be the nearer edge
                     problems.append("hem is not nearer the robot than the shoulders")
+                else:
+                    # A template fitted the wrong way round puts the collar on the hem and bunches
+                    # the shoulders (run 130658: collar at 1% of the hem->shoulder depth, shoulders
+                    # 0.27 of the hem width; good fits: ~100% and ~0.5).
+                    if "collar_center" in det:
+                        frac = (hem_y - det["collar_center"][1]) / (hem_y - sh_y)
+                        if frac < 0.5:
+                            problems.append(f"collar on the hem side ({100 * frac:.0f}% of the way to the shoulders)")
+                    hem_w = abs(det["hem_right"][0] - det["hem_left"][0])
+                    sh_w = abs(det["shoulder_right"][0] - det["shoulder_left"][0])
+                    if hem_w > 0 and sh_w / hem_w < 0.35:
+                        problems.append(f"shoulders {100 * sh_w:.0f} cm apart for a {100 * hem_w:.0f} cm hem")
             if problems:
                 self.ev("perceive_rejected", problems=problems, template_iou=det.get("_template_iou"))
                 self.log.error("shirt landmarks rejected (" + "; ".join(problems) + "): re-perceiving")
@@ -1443,7 +1468,12 @@ class FoldTask:
             if self.grasp_check != "none":
                 # Straight lift, then the check: did what the pinch closed on come up with the gripper?
                 io.lower_to(z_grasp + self.grasp_check_lift)
-                if self.holding(label) is False:
+                held = self.holding(label)
+                if held is False and self.grasp_check == "record":
+                    self.log.warn(f"{label}: grasp check says {self.last_grasp_reason or 'empty'}; "
+                                  "grasp_check:=record, folding anyway")
+                    self.ev("grasp_check_ignored", step=label, reason=self.last_grasp_reason or "empty")
+                elif held is False:
                     reason = self.last_grasp_reason or "empty"
                     self.grasp_failures.append({"step": label, "post_lift": True, "reason": reason})
                     self.ev("grasp_failure", step=label, reason=f"{reason}_after_lift" if reason == "empty" else reason)
@@ -1744,7 +1774,9 @@ class FoldNode(Node):
         dp("traj", "flat")
         dp("height_ratio", 1.0)
         dp("carry_waypoints", 6)
-        dp("grasp_check", "gripper_pos")  # "gripper_pos" (finger position vs empty close) | "none"
+        # "gripper_pos" (finger position vs empty close; a miss re-perceives and retries) | "record" (same
+        # check, logged, the fold goes on) | "none"
+        dp("grasp_check", "gripper_pos")
         dp("grasp_check_lift", 0.03)
         dp("grasp_held_margin", 0.05)  # finger-joint units above empty close that count as cloth
         dp("pinch_calibration", False)  # the first held grasp sets the threshold (else grasp_held_margin)

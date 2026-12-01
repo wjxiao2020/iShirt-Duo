@@ -2,7 +2,7 @@
 
     ros2 launch stretch_fold fold_sim.launch.py [use_mujoco_viewer:=true] [use_rviz:=false]
         [shirt_args:="--yaw 10 --dx 0.02 --table-friction 1.2"] [fold_node:=true] [tag:=latest] [max_steps:=7]
-        [traj:=flat|smooth|gfold] [height_ratio:=1.0] [grasp_check:=gripper_pos|none]
+        [traj:=flat|smooth|gfold] [height_ratio:=1.0] [grasp_check:=gripper_pos|record|none]
         [table_source:=measure|param] [reach_pitch:=-1.57] [record_bag:=false] [record_camera:=false] [notes:="..."]
         [shirt_args:="--from-run <recorded run dir>"]   # same shirt layout as a recorded run
         [shirt_args:="--table-z 0.68"]                  # a different table; the fold node measures it
@@ -82,7 +82,7 @@ def generate_launch_description():
         DeclareLaunchArgument("tag", default_value="latest", description="output dir sim/out/ros/<tag>"),
         DeclareLaunchArgument("traj", default_value="flat", choices=["flat", "smooth", "gfold"], description="carry path"),
         DeclareLaunchArgument("height_ratio", default_value="1.0", description="g-fold peak height / grasp distance from the fold line"),
-        DeclareLaunchArgument("grasp_check", default_value="gripper_pos", choices=["gripper_pos", "none"]),
+        DeclareLaunchArgument("grasp_check", default_value="gripper_pos", choices=["gripper_pos", "record", "none"]),
         DeclareLaunchArgument("table_source", default_value="measure", choices=["measure", "param"],
                               description="measure the table with the head depth camera, or use table_z=0.74"),
         DeclareLaunchArgument("reach_pitch", default_value="-1.57",

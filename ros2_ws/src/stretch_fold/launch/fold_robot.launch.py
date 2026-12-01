@@ -55,7 +55,9 @@ ARGS = {
     "use_fixer": "false",
     "traj": "smooth",  # carry: "smooth" (up, one glide, down) | "flat" (staged) | "gfold"
     "height_ratio": "1.0",
-    "grasp_check": "gripper_pos",
+    # record: check every grasp and log it, but fold anyway (the fingers cannot feel a thin sleeve and
+    # the gripper camera missed held sleeves); gripper_pos: a miss re-perceives and retries
+    "grasp_check": "record",
     # Grasp check after closing at the surface, lifting grasp_check_lift and closing again:
     #  - grasp_vision:=require: held if the gripper camera sees cloth hanging from the fingertips;
     #    no usable image: kept (the fingers cannot feel a thin sleeve).

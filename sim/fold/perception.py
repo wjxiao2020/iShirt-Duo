@@ -386,10 +386,13 @@ def _landmarks_canonical(c, pts):
     col_x = collar[0] if collar is not None else cx
     lm = (x > sl[0] + 0.06) & (x < col_x - 0.06)
     rm = (x < sr[0] - 0.06) & (x > col_x + 0.06)
-    sh_l = pts[lm][np.argmax(-pts[lm, 1] - 0.25 * (pts[lm, 0] - col_x))]
-    sh_r = pts[rm][np.argmax(-pts[rm, 1] + 0.25 * (pts[rm, 0] - col_x))]
-    out = {"hem_left": hem_l, "hem_right": hem_r, "shoulder_left": sh_l, "shoulder_right": sh_r,
-           "sleeve_left_end": sl, "sleeve_right_end": sr}
+    out = {"hem_left": hem_l, "hem_right": hem_r, "sleeve_left_end": sl, "sleeve_right_end": sr}
+    # No contour between a sleeve and the collar (a bad mask or collar): leave that shoulder out,
+    # the caller rejects the set as incomplete.
+    if lm.any():
+        out["shoulder_left"] = pts[lm][np.argmax(-pts[lm, 1] - 0.25 * (pts[lm, 0] - col_x))]
+    if rm.any():
+        out["shoulder_right"] = pts[rm][np.argmax(-pts[rm, 1] + 0.25 * (pts[rm, 0] - col_x))]
     if armpit_l is not None:
         out["armpit_left"] = armpit_l
     if armpit_r is not None:
