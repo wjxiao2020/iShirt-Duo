@@ -227,15 +227,20 @@ class StretchIO:
     LOOSE_JOINTS = {"joint_wrist_yaw", "joint_wrist_pitch", "joint_wrist_roll", "joint_head_pan", "joint_head_tilt"}
     LOOSE_TOL = 0.1  # rad
     ARM_MIN = 0.01  # m: lowest wrist_extension ever commanded (0.0 is the end stop)
-    STALE_CONTACT_S = 0.3  # a lift contact abort this fast, with the lift unmoved, is a leftover flag
+    STALE_CONTACT_S = 0.3  # a lift/arm contact abort this fast, with the joint unmoved, is a leftover flag
     CONTACT_RETRIES_UP = 4  # re-sends of a lift goal away from the floor after a stale contact abort
     CONTACT_RETRIES_DOWN = 1  # ... toward the floor (there the contact may be real: resting on it)
 
-    def _lift_now(self):
+    CONTACT_RETRY_JOINTS = ("joint_lift", "wrist_extension")  # joints whose stale contact flags get re-sent
+
+    def _joint_now(self, name):
         try:
-            return float(self.joint("joint_lift"))
+            return float(self.joint(name))
         except MotionError:
             return None
+
+    def _lift_now(self):
+        return self._joint_now("joint_lift")
 
     def _execute(self, goal):
         """Send one goal and wait for its result: (ok, status, error_code, error_string, seconds)."""
@@ -248,8 +253,12 @@ class StretchIO:
         return (status == GoalStatus.STATUS_SUCCEEDED and code == 0, status, code, res.result.error_string,
                 round(time.time() - t_send, 2))
 
-    def send(self, joints: dict, duration=2.0, settle=True):
-        """One FollowJointTrajectory goal (single point). Raises MotionError unless SUCCEEDED."""
+    def send(self, joints: dict, duration=2.0, settle=True, speed=None):
+        """One FollowJointTrajectory goal (single point). Raises MotionError unless SUCCEEDED.
+
+        stretch_driver in position mode ignores `duration` (time_from_start): each joint moves at
+        its default speed unless the point carries velocities. speed={joint: m/s or rad/s} sets
+        them; it must name every joint in the goal (the driver reads one velocity per joint)."""
         if not self.fjt.wait_for_server(timeout_sec=120.0):
             raise MotionError("follow_joint_trajectory server not available")
         if "wrist_extension" in joints and joints["wrist_extension"] <= 0.02:
@@ -266,33 +275,40 @@ class StretchIO:
             # Fully retracted is the arm's hard stop: commanding 0.0 there trips the driver's
             # contact detection ("wrist_extension contact detected") without moving.
             joints = {**joints, "wrist_extension": self.ARM_MIN}
+        if speed is not None:
+            missing = [k for k in joints if k not in speed]
+            if missing:
+                raise ValueError(f"speed given without {missing}")
         goal = FollowJointTrajectory.Goal()
         goal.trajectory.joint_names = list(joints)
         sec = max(duration, 0.1)
         goal.trajectory.points = [JointTrajectoryPoint(
             positions=[float(v) for v in joints.values()],
+            velocities=[] if speed is None else [float(abs(speed[k])) for k in joints],
             time_from_start=DurationMsg(sec=int(sec), nanosec=int((sec % 1) * 1e9)))]
-        lift0 = self._lift_now() if "joint_lift" in joints else None
+        q0 = {j: self._joint_now(j) for j in self.CONTACT_RETRY_JOINTS if j in joints}
         for attempt in range(self.CONTACT_RETRIES_UP + 1):
             ok, status, code, err, dt = self._execute(goal)
-            self.ev("cmd", joints=joints, duration=sec, status=status, error_code=code, dt=dt)
+            self.ev("cmd", joints=joints, duration=sec, status=status, error_code=code, dt=dt,
+                    **({} if speed is None else {"speed": {k: speed[k] for k in joints}}))
             cj = None if ok else contact_joint(code, err)
-            if cj != "joint_lift" or lift0 is None:
+            if q0.get(cj) is None:
                 break
-            # The driver checks the lift's guarded-contact flag right after queuing the new move,
+            # The driver checks a joint's guarded-contact flag right after queuing the new move,
             # so a flag left over from an earlier contact (even one in a previous run) fails the
-            # next lift goal within ~0.02 s without moving it. Re-sending a moment later works.
-            # A goal that moved before stopping hit
-            # something real: raise it to the caller (lower_to treats it as touching down).
-            lift1 = self._lift_now()
-            stale = dt < self.STALE_CONTACT_S and lift1 is not None and abs(lift1 - lift0) < 0.002
-            up = joints["joint_lift"] > lift0 + 0.002  # away from whatever is under the arm
+            # next goal for that joint within ~0.02 s without moving it. Re-sending a moment later
+            # works. A goal that moved before stopping hit something real: raise it to the caller
+            # (lower_to treats a lift contact as touching down).
+            q1 = self._joint_now(cj)
+            stale = dt < self.STALE_CONTACT_S and q1 is not None and abs(q1 - q0[cj]) < 0.002
+            # Lift up: away from whatever is under the arm. The arm has no floor to press into.
+            up = cj == "wrist_extension" or joints[cj] > q0[cj] + 0.002
             if not stale or attempt >= (self.CONTACT_RETRIES_UP if up else self.CONTACT_RETRIES_DOWN):
                 break
             wait = 0.5 * (attempt + 1)
-            self.log.warn(f"lift goal {joints['joint_lift']:.3f} failed on a stale contact flag after {dt:.2f} s "
-                          f"(lift still at {lift1:.3f}); re-sending in {wait:.1f} s")
-            self.ev("contact_retry", joints=joints, attempt=attempt + 1, lift=lift1, up=up, wait=wait)
+            self.log.warn(f"{cj} goal {joints[cj]:.3f} failed on a stale contact flag after {dt:.2f} s "
+                          f"(still at {q1:.3f}); re-sending in {wait:.1f} s")
+            self.ev("contact_retry", joints=joints, joint=cj, attempt=attempt + 1, lift=q1, up=up, wait=wait)
             time.sleep(wait)
         if not ok:
             # Wrist/head goal that timed out just short of its target (a cable or the robot's own
@@ -475,6 +491,8 @@ class StretchIO:
 
     BASE_CHUNK = 0.4  # m per translate goal: the real base is slower than 0.2 m/s and the driver times out at 10 s
 
+    BASE_SPEED = 0.08  # m/s: slow base translates (faster ones slipped sideways with the arm out)
+
     def move_base_by(self, dx, hold=True):
         """hold=False: drive along the current heading without first turning back to yaw 0."""
         n = int(math.ceil(abs(dx) / self.BASE_CHUNK))
@@ -490,7 +508,8 @@ class StretchIO:
                 self.hold_heading()
             bx, by, yaw = self.base_xy_yaw()
             try:
-                self.send({"translate_mobile_base": dx}, duration=max(1.0, abs(dx) / 0.2), settle=False)
+                self.send({"translate_mobile_base": dx}, duration=max(1.0, abs(dx) / self.BASE_SPEED), settle=False,
+                          speed={"translate_mobile_base": self.BASE_SPEED})
             except MotionError as e:
                 # On carpet the base can stall a few cm short and the driver's 10 s goal timeout
                 # fires; callers (move_base_to_x, approach) re-measure and correct, so continue.
@@ -606,6 +625,58 @@ class StretchIO:
             self.move_base_by(dx)
         return float(np.linalg.norm(p - self.grasp_point()))
 
+    CARRY_SPEED = 0.08  # m/s: grasp-centre speed of a glide (smooth carry)
+    GLIDE_MAX_S = 6.0  # s per glide goal, under stretch_driver's 10 s goal timeout
+    GLIDE_MIN_SPEED = 0.005  # driver speeds below this are left out (the joint barely moves)
+
+    def glide_plan(self, p):
+        """Joint goals for one straight move of the grasp centre to p: arm, lift and base together.
+        [(joints, speed, seconds, base dx)], one per segment of at most GLIDE_MAX_S. Each joint's
+        speed is its share of the move, so all of them start and stop together."""
+        p = np.asarray(p, float)
+        dx, ext, lift = self.ik(p)
+        lo, hi = self.lift_lo(), self.lift_range[1]
+        if not (-0.01 <= ext <= self.ext_max + 0.01) or not (lo - 0.01 <= lift <= hi + 0.01):
+            raise Unreachable(f"glide target {np.round(p, 3)} needs extension {ext:.3f} / lift {lift:.3f}"
+                              f" at wrist pitch {self.pitch:.2f}")
+        ext, lift = float(np.clip(ext, 0.0, self.ext_max)), float(np.clip(lift, lo, hi))
+        e0, l0 = self.joint("wrist_extension"), self.joint("joint_lift")
+        d = np.array([dx, ext - e0, lift - l0])
+        dist = float(np.linalg.norm(d))
+        total = dist / self.CARRY_SPEED
+        n = max(1, int(math.ceil(total / self.GLIDE_MAX_S)), int(math.ceil(abs(dx) / self.BASE_CHUNK)))
+        sec = max(total / n, 1.0)
+        plan = []
+        for i in range(1, n + 1):
+            seg = d / n
+            joints, speed = {}, {}
+            for name, delta, target in (("translate_mobile_base", seg[0], seg[0]),
+                                        ("wrist_extension", seg[1], e0 + i * seg[1]),
+                                        ("joint_lift", seg[2], l0 + i * seg[2])):
+                v = abs(delta) / sec
+                if v >= self.GLIDE_MIN_SPEED:
+                    joints[name], speed[name] = float(target), v
+            plan.append((joints, speed, sec, float(seg[0]) if "translate_mobile_base" in joints else 0.0))
+        return plan
+
+    def glide_to(self, p):
+        """Carry the grasp centre to p in one smooth move (see glide_plan); no closed-loop
+        correction here, the caller follows with move_to."""
+        self.hold_heading()
+        for joints, speed, sec, dx in self.glide_plan(p):
+            if not joints:
+                continue
+            bx, by, yaw = self.base_xy_yaw()
+            try:
+                self.send(joints, duration=sec, settle=False, speed=speed)
+            except MotionError as e:
+                if "error_code=-4" not in str(e):  # base stalled short: move_to corrects
+                    raise
+                self.log.warn(f"glide segment timed out; continuing from where it stopped")
+                self.ev("glide_timeout", joints=joints)
+            self.wait_settled(targets={k: v for k, v in joints.items() if k != "translate_mobile_base"},
+                              base_goal=np.array([bx + dx * math.cos(yaw), by + dx * math.sin(yaw)]) if dx else None)
+
     SLOW_ZONE = 0.03  # m: a guarded descent (allow_contact) covers its last few cm slowly ...
     SLOW_SPEED = 0.02  # m/s: ... so the driver's contact detection stops the lift before it presses hard
     DROP_SPEED = 0.15  # m/s: long lift moves toward the floor (TouchDown's approach)
@@ -635,9 +706,10 @@ class StretchIO:
                 self.log.info(f"lower_to z {z:.3f}: at the lift limit {self.lift_lo():.3f}, "
                               f"grasp centre at z {z - e:.3f}")
                 return "limit"
-            dur = max(1.0, (q - cmd) / self.SLOW_SPEED) if slow and cmd < q else 1.0
+            creep = slow and cmd < q
+            dur = max(1.0, (q - cmd) / self.SLOW_SPEED) if creep else 1.0
             try:
-                self.send({"joint_lift": cmd}, duration=dur)
+                self.send({"joint_lift": cmd}, duration=dur, speed={"joint_lift": self.SLOW_SPEED} if creep else None)
             except Contact as c:
                 if not allow_contact or c.joint != "joint_lift" or cmd > q:
                     raise
@@ -668,7 +740,8 @@ class StretchIO:
         q_end = max(q_model - max_below, self.lift_range[0])
         why, n = None, 0
         try:  # the long drop from the work pose, at DROP_SPEED (one fast goal here slammed the gripper down)
-            self.send({"joint_lift": q}, duration=max(2.0, abs(q0 - q) / self.DROP_SPEED))
+            self.send({"joint_lift": q}, duration=max(2.0, abs(q0 - q) / self.DROP_SPEED),
+                      speed={"joint_lift": self.DROP_SPEED})
         except Contact as c:  # stopped even higher than start_above over the model's floor
             if c.joint != "joint_lift":
                 raise
@@ -716,9 +789,11 @@ class StretchIO:
         yaw = self.look_yaw if self.look_yaw is not None else (1.57 if base_x > 0 else -0.8)
         self.send({"joint_wrist_pitch": 0.0, "joint_wrist_yaw": yaw})
         q = self.joint("joint_lift")
+        self.send({"joint_head_pan": pan, "joint_head_tilt": tilt}, duration=2.0)
         try:  # a low look lift is a long drop: go at DROP_SPEED, and stop on contact rather than fail
-            self.send({"joint_lift": self.look_lift, "joint_head_pan": pan, "joint_head_tilt": tilt},
-                      duration=max(2.0, (q - self.look_lift) / self.DROP_SPEED))
+            down = self.look_lift < q
+            self.send({"joint_lift": self.look_lift}, duration=max(2.0, abs(q - self.look_lift) / self.DROP_SPEED),
+                      speed={"joint_lift": self.DROP_SPEED} if down else None)
         except Contact as c:
             if c.joint != "joint_lift" or self.look_lift >= q:
                 raise
@@ -726,7 +801,6 @@ class StretchIO:
                           f"(look_lift {self.look_lift:.3f}); looking from there")
             self.ev("look_lift_contact", lift=self.joint("joint_lift"), look_lift=self.look_lift)
             self.send({"joint_lift": self.joint("joint_lift") + 0.02})  # off whatever it touched
-            self.send({"joint_head_pan": pan, "joint_head_tilt": tilt}, duration=2.0)
 
     def head_look(self, base_x, pan, tilt):
         """Aim the head (arm stowed), wait until still, grab RGB."""
@@ -1391,7 +1465,17 @@ class FoldTask:
                     # lowers the flap first and drags it.
                     carry(np.r_[grasp_xy + s_ * (goal - grasp_xy), max(z_, place_z)], last=i == n, order="auto",
                           max_corrections=3 if i == n else 0)
+            elif self.traj == "smooth" and io.pitch == place_pitch:
+                # Three moves: straight up to carry height, one level glide to above the goal with
+                # arm, lift and base moving together at matched speeds (no stop-start), then the
+                # guarded lower below. The flap stays up until it is over its place.
+                carry_z = max(lift_h, float(io.grasp_point()[2]))
+                io.lower_to(carry_z)
+                io.glide_to(np.r_[goal, carry_z])
+                io.move_to(np.r_[goal, carry_z], order="auto", max_corrections=2)
             else:
+                if self.traj == "smooth":
+                    self.log.info(f"{label}: wrist pitch changes during the carry, using the flat path")
                 carry(np.r_[grasp_xy + 0.15 * (goal - grasp_xy), lift_h], order="together", max_corrections=1)
                 carry(np.r_[grasp_xy + 0.5 * (goal - grasp_xy), lift_h], order="together", max_corrections=1)
                 # "auto" (not "together"): reach the place point at carry height, then lower. "together"
@@ -1655,7 +1739,9 @@ class FoldNode(Node):
         dp("inspect_steps", [3, 5])
         dp("observe_every_step", True)  # head looks after every step: feeds the pre-grasp check
         dp("grasp_miss_m", 0.02)
-        dp("traj", "flat")  # carry path: "flat" (lift, carry level, lower) | "gfold" (see pick_place)
+        # carry path: "flat" (lift, carry level in stages, lower) | "smooth" (lift, one level glide with
+        # arm/lift/base together, lower) | "gfold" (see pick_place)
+        dp("traj", "flat")
         dp("height_ratio", 1.0)
         dp("carry_waypoints", 6)
         dp("grasp_check", "gripper_pos")  # "gripper_pos" (finger position vs empty close) | "none"

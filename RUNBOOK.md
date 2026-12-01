@@ -131,7 +131,7 @@ Stages print in order: `PositionMode`, `CalibrateGripper`, `MeasureTable` (uses 
 floor), `CalibrateReach`, `TouchDown` (skipped), `Perceive`, `Plan`, then one block per fold step. Success: the
 launch ends with the run status, then a `[push_runs]` line.
 
-Variants: towel `cloth:=towel`; the arm hides the cloth nearest the robot in the first look: `front_look_lift:=0.15` (default 0.20; raise it if the arm touches anything on the way down); thick carpet `table_z:=0.015`; steps out of reach `skip_unreachable:=true`.
+Variants: towel `cloth:=towel`; the arm hides the cloth nearest the robot in the first look: `front_look_lift:=0.15` (default 0.20; raise it if the arm touches anything on the way down); thick carpet `table_z:=0.015`; steps out of reach `skip_unreachable:=true`. The carry after a grasp is one smooth glide (`traj:=smooth`); if it misbehaves, go back to the staged carry with `traj:=flat`.
 
 - [ ] Read the push line. `[push_runs] pushed`: done. `NOT pushed`: expected on a fresh clone without
       GitHub credentials. The run is safe on the robot; note it and keep going (section 7 pushes it).

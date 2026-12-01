@@ -53,7 +53,7 @@ ARGS = {
     "cloth": "shirt",  # "shirt" | "towel" (square towel, folded into quarters)
     "segment": "table_depth",  # depth-gated colour-vs-table (pale cloth, small tables) | "saturation"
     "use_fixer": "false",
-    "traj": "flat",
+    "traj": "smooth",  # carry: "smooth" (up, one glide, down) | "flat" (staged) | "gfold"
     "height_ratio": "1.0",
     "grasp_check": "gripper_pos",
     # Grasp check after closing at the surface, lifting grasp_check_lift and closing again:
@@ -63,7 +63,7 @@ ARGS = {
     #    threshold (pinch_calibration: the first held grasp sets it; 0.002 rad until then).
     "pinch_calibration": "true",
     "grasp_held_margin": "0.005",
-    "grasp_check_lift": "0.05",
+    "grasp_check_lift": "0.10",  # 5 cm left the fingertips too close to the floor for the camera
     "grasp_vision": "require",
     "gripper_camera": "true",  # start the D405 here (unless grasp_vision:=none); false if you run it yourself
     # Low surfaces (the floor): step the retracted arm down until it stops and never command the lift

@@ -255,15 +255,17 @@ def test_grasp_height_never_below_touch_down():
 
 
 class TimedLift(Lift):
-    """Lift that also records each goal's duration (s)."""
+    """Lift that also records each goal's duration (s) and per-joint speeds (what the driver uses)."""
 
     def __init__(self, **kw):
         super().__init__(**kw)
-        self.durations = []
+        self.durations, self.speeds, self.names = [], [], []
 
     def execute(self, goal):
         t = goal.trajectory.points[0].time_from_start
         self.durations.append(t.sec + t.nanosec * 1e-9)
+        self.speeds.append(list(goal.trajectory.points[0].velocities))
+        self.names.append(list(goal.trajectory.joint_names))
         return super().execute(goal)
 
 
@@ -272,22 +274,21 @@ def test_guarded_descent_slows_for_the_last_centimetres():
     io = _io(lift)
     assert io.lower_to(0.0, allow_contact=True) == "reached"
     assert lift.goals[0] == pytest.approx(0.142 + io.SLOW_ZONE)  # normal speed down to 3 cm above
-    assert lift.durations[0] == pytest.approx(1.0)
+    assert lift.speeds[0] == []  # driver default speed
     assert lift.goals[-1] == pytest.approx(0.142)
-    assert lift.durations[-1] >= io.SLOW_ZONE / io.SLOW_SPEED - 0.01  # then ~2 cm/s
+    assert lift.speeds[-1] == [pytest.approx(io.SLOW_SPEED)]  # then ~2 cm/s
 
 
 def test_unguarded_moves_keep_normal_speed():
     lift = TimedLift(q=0.24)
     _io(lift).lower_to(0.0)
-    assert lift.durations == [pytest.approx(1.0)]
+    assert lift.speeds == [[]]
 
 
 def test_touch_down_drops_slowly_from_the_work_pose():
     lift = TimedLift()
     _io(lift).touch_down(floor_z=0.0)
-    first_drop = lift.durations[lift.goals.index(pytest.approx(0.182))]
-    assert first_drop >= (0.98 - 0.182) / fold_node.StretchIO.DROP_SPEED - 0.01
+    assert lift.speeds[lift.goals.index(pytest.approx(0.182))] == [pytest.approx(fold_node.StretchIO.DROP_SPEED)]
 
 
 def test_low_look_stops_on_contact_and_still_aims_the_head():
@@ -297,5 +298,26 @@ def test_low_look_stops_on_contact_and_still_aims_the_head():
     io.look_lift, io.look_yaw = 0.20, 1.57
     io.aim_head(0.0, -1.59, -1.19)
     assert lift.q == pytest.approx(0.29)  # stopped at 0.27, backed off 2 cm
-    drop = lift.durations[lift.goals.index(pytest.approx(0.20))]
-    assert drop >= (0.98 - 0.20) / fold_node.StretchIO.DROP_SPEED - 0.01
+    assert lift.speeds[lift.goals.index(pytest.approx(0.20))] == [pytest.approx(fold_node.StretchIO.DROP_SPEED)]
+    assert ["joint_head_pan", "joint_head_tilt"] in lift.names  # head aimed in its own goal
+
+
+def test_speed_must_cover_every_joint():
+    io = _io(TimedLift())
+    with pytest.raises(ValueError):
+        io.send({"joint_lift": 0.5, "wrist_extension": 0.1}, speed={"joint_lift": 0.02})
+
+
+def test_stale_arm_contact_is_resent():
+    lift = Lift(q=0.5)
+    io = _io(lift, [(False, 6, 100, "wrist_extension contact detected.", 0.03), OK])
+    io.send({"wrist_extension": 0.3}, settle=False)
+    assert "contact_retry" in io.events
+
+
+def test_real_arm_contact_raises():
+    lift = Lift(q=0.5)
+    io = _io(lift, [(False, 6, 100, "wrist_extension contact detected.", 2.5)])
+    with pytest.raises(fold_node.Contact):
+        io.send({"wrist_extension": 0.3}, settle=False)
+    assert "contact_retry" not in io.events

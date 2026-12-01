@@ -2,7 +2,7 @@
 
     ros2 launch stretch_fold fold_sim.launch.py [use_mujoco_viewer:=true] [use_rviz:=false]
         [shirt_args:="--yaw 10 --dx 0.02 --table-friction 1.2"] [fold_node:=true] [tag:=latest] [max_steps:=7]
-        [traj:=flat|gfold] [height_ratio:=1.0] [grasp_check:=gripper_pos|none]
+        [traj:=flat|smooth|gfold] [height_ratio:=1.0] [grasp_check:=gripper_pos|none]
         [table_source:=measure|param] [reach_pitch:=-1.57] [record_bag:=false] [record_camera:=false] [notes:="..."]
         [shirt_args:="--from-run <recorded run dir>"]   # same shirt layout as a recorded run
         [shirt_args:="--table-z 0.68"]                  # a different table; the fold node measures it
@@ -80,7 +80,7 @@ def generate_launch_description():
         DeclareLaunchArgument("shirt_args", default_value="", description="sim_driver shirt args, e.g. '--yaw 10'"),
         DeclareLaunchArgument("max_steps", default_value="7"),
         DeclareLaunchArgument("tag", default_value="latest", description="output dir sim/out/ros/<tag>"),
-        DeclareLaunchArgument("traj", default_value="flat", choices=["flat", "gfold"], description="carry path"),
+        DeclareLaunchArgument("traj", default_value="flat", choices=["flat", "smooth", "gfold"], description="carry path"),
         DeclareLaunchArgument("height_ratio", default_value="1.0", description="g-fold peak height / grasp distance from the fold line"),
         DeclareLaunchArgument("grasp_check", default_value="gripper_pos", choices=["gripper_pos", "none"]),
         DeclareLaunchArgument("table_source", default_value="measure", choices=["measure", "param"],
