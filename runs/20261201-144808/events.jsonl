@@ -1,0 +1,17 @@
+{"t": 0.013, "kind": "run_start"}
+{"t": 0.246, "kind": "bt", "node": "PositionMode", "phase": "start"}
+{"t": 2.02, "kind": "bt", "node": "PositionMode", "phase": "end", "result": "SUCCESS", "error": null}
+{"t": 2.047, "kind": "bt", "node": "AnchorHere", "phase": "start"}
+{"t": 2.049, "kind": "reanchor", "origin_in_odom": [-0.7786894604987855, -1.198133847600301, -0.3060181387955476]}
+{"t": 2.05, "kind": "bt", "node": "AnchorHere", "phase": "end", "result": "SUCCESS", "error": null}
+{"t": 2.246, "kind": "bt", "node": "CalibrateGripper", "phase": "start"}
+{"t": 2.246, "kind": "bt", "node": "CalibrateGripper", "phase": "end", "result": "SUCCESS", "error": null}
+{"t": 2.446, "kind": "bt", "node": "MeasureTable", "phase": "start"}
+{"t": 2.718, "kind": "table_measurement", "source": "param", "z": 0.0}
+{"t": 2.719, "kind": "bt", "node": "MeasureTable", "phase": "end", "result": "SUCCESS", "error": null}
+{"t": 2.723, "kind": "bt", "node": "AlignToTable", "phase": "start"}
+{"t": 2.724, "kind": "bt", "node": "AlignToTable", "phase": "end", "result": "SUCCESS", "error": null}
+{"t": 2.846, "kind": "bt", "node": "CalibrateReach", "phase": "start"}
+{"t": 12.88, "kind": "cmd", "joints": {"joint_lift": 0.98}, "duration": 2.0, "status": 6, "error_code": -4, "dt": 10.01}
+{"t": 12.883, "kind": "bt", "node": "CalibrateReach", "phase": "end", "result": "FAILURE", "error": "MotionError: goal ended status=6 error_code=-4 'Time to execute the current goal point = <trajectory_msgs.msg.JointTrajectoryPoint(positions=[0.98], velocities=[], accelerations=[], effort=[], time_from_start=builtin_interfaces.msg.Duration(sec=2, nanosec=0))> exceeded the default_goal_timeout = 10.0' for ['joint_lift']"}
+{"t": 13.047, "kind": "run_end", "status": "FAILURE", "steps_planned": 0, "pick_places": 0, "folds_done": 0, "grasp_failures": [], "observed_iou_last": null, "gripper_empty": null, "table_z_used": 0.0, "table_measured": null}
