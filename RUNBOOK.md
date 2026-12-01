@@ -13,7 +13,7 @@ Triangle fold of a shirt on the floor with the real Stretch. Top to bottom; note
 ## 2. Code
 ```bash
 git clone https://github.com/wjxiao2020/iShirt-Duo.git ~/iShirt-Duo   # or: git -C ~/iShirt-Duo pull
-cd ~/iShirt-Duo && git checkout fold-v2 && git log -1 --oneline
+cd ~/iShirt-Duo && git checkout main && git log -1 --oneline
 cd ros2_ws && rosdep install --from-paths src --ignore-src -y --skip-keys "stretch_simulation stretch_description"
 colcon build --symlink-install && source install/setup.bash
 ros2 pkg prefix stretch_fold          # must print .../iShirt-Duo/ros2_ws/install/stretch_fold
