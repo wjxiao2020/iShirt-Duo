@@ -3,7 +3,7 @@
     ros2 launch stretch_fold fold_sim.launch.py [use_mujoco_viewer:=true] [use_rviz:=false]
         [shirt_args:="--yaw 10 --dx 0.02 --table-friction 1.2"] [fold_node:=true] [tag:=latest] [max_steps:=7]
         [traj:=flat|gfold] [height_ratio:=1.0] [grasp_check:=gripper_pos|none]
-        [table_source:=measure|param] [record_bag:=false] [record_camera:=false] [notes:="..."]
+        [table_source:=measure|param] [reach_pitch:=-1.57] [record_bag:=false] [record_camera:=false] [notes:="..."]
         [shirt_args:="--from-run <recorded run dir>"]   # same shirt layout as a recorded run
         [shirt_args:="--table-z 0.68"]                  # a different table; the fold node measures it
 
@@ -57,7 +57,8 @@ def _setup(context):
                     parameters=[{"out_dir": out, "max_steps": int(lc("max_steps")),
                                  "use_fixer": lc("use_fixer") == "true", "traj": lc("traj"),
                                  "height_ratio": float(lc("height_ratio")), "grasp_check": lc("grasp_check"),
-                                 "table_source": lc("table_source"), "record": True, "meta_shirt": "sim", "meta_surface": "sim", "meta_operator": "",
+                                 "table_source": lc("table_source"), "reach_pitch": float(lc("reach_pitch")),
+                                 "record": True, "meta_shirt": "sim", "meta_surface": "sim", "meta_operator": "",
                                  "meta_notes": lc("notes") + (" " if lc("notes") else "") + f"shirt_args={lc('shirt_args')!r}"}])
         actions.append(TimerAction(period=5.0, actions=[fold]))
         # One run per launch: when the fold node finishes, take the sim down too (a second
@@ -84,6 +85,8 @@ def generate_launch_description():
         DeclareLaunchArgument("grasp_check", default_value="gripper_pos", choices=["gripper_pos", "none"]),
         DeclareLaunchArgument("table_source", default_value="measure", choices=["measure", "param"],
                               description="measure the table with the head depth camera, or use table_z=0.74"),
+        DeclareLaunchArgument("reach_pitch", default_value="-1.57",
+                              description="wrist pitch for steps beyond the wrist-down reach; -1.57 = off"),
         DeclareLaunchArgument("record_bag", default_value="false", choices=["true", "false"],
                               description="rosbag2 of joint states, odom, TF, driver status into <out>/bag"),
         DeclareLaunchArgument("record_camera", default_value="false", choices=["true", "false"]),

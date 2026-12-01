@@ -107,6 +107,9 @@ ros2 launch stretch_core d435i_high_resolution.launch.py           # 2: head cam
 ros2 launch stretch_fold fold_robot.launch.py shirt:="red tee S" operator:=<name>   # 3: fold
 ```
 
+The fold launch also starts the gripper camera (D405) for the grasp check. If you already run it
+yourself (`stretch_core d405_basic.launch.py`), add `gripper_camera:=false`.
+
 `broadcast_odom_tf:=True` is required: the fold node plans in the `odom` frame, which starts where
 the driver was launched, so restart the driver after re-parking. Quit any gamepad/teleop program
 first; only one process can drive the robot.
@@ -124,6 +127,30 @@ cover it with a cloth, mat or cardboard, ideally darker than the towel. Each cam
 **Before folding**, `AlignToTable` squares the base to the table edge (> 1.5° off) and, if the
 edge is more than 15 cm away and there is room to turn, turns, drives in to 6 cm and turns back.
 Disable with `align_base:=false`.
+
+**Reach.** The arm decides how far out the robot can grasp. 
+With the wrist pointing down it reaches 0.12–0.64 m from the base centre. 
+Steps beyond that pitch the wrist forward (`reach_pitch:=-1.05`, 0.25–0.77 m; `-1.57` turns this off), 
+and a fold across the whole shirt (hem up to the shoulders) turns the wrist in the air during the carry. 
+Lay the shirt hem-first close to the base, so that everything from the hem to the shoulders falls
+within 0.12–0.77 m. Steps out of reach fail at `CheckReach`, or are dropped with
+`skip_unreachable:=true`.
+
+**Grasp check.** After each pinch the gripper lifts 5 cm and closes again (the gripper eases its
+squeeze off after a pinch, so a pinch of carpet that stays behind would otherwise leave the fingers
+open). The grasp counts as held only if both agree:
+- the fingers stop before fully closed (the first held grasp of the run sets this
+  threshold for the shirt and gripper in use; `pinch_calibration:=false` uses `grasp_held_margin`);
+- the gripper camera sees cloth hanging from the fingertips (`grasp_vision:=require`; `log` only
+  records it, `none` turns it off). Each check saves `gripcam_*.png` (red: hanging cloth).
+
+Otherwise the gripper lets go and the step retries.
+
+**On the floor** (`table_source:=param table_z:=0`), `TouchDown` steps the retracted arm down until
+it stops, and grasps never go below that point. It does this once per wrist pitch in use. This
+covers a bin or tray on the mast, thick carpet or an uncalibrated URDF on whichever robot you get.
+Keep the floor under the retracted gripper clear (up to ~0.3 m out from the base centre).
+Disable with `touch_down:=never`.
 
 Each run is recorded to `~/stretch_fold_runs/<timestamp>/`. Afterwards, label it, then copy it
 to your laptop to review offline:
