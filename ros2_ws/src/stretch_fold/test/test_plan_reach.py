@@ -19,7 +19,32 @@ def _task(far_y, skip=False):
         ev=lambda kind, **d: events.append((kind, d)))
     t.check_reach = lambda k: -steps[k]["grasp"][1] <= 0.776
     t.reach_planned = t.check_reach
+    t.side, t.skipped_steps = None, set()
+    t.later_side_step = lambda k: fold_node.FoldTask.later_side_step(t, k)
     return t, errors, events
+
+
+def test_far_side_step_only_warns_before_the_move():
+    # The first folds are done from the front; a side-stance step is checked again after Reposition.
+    t, errors, events = _task(-0.86)
+    t.steps[1]["stance"], t.side = "side", {"pose": [0.0, 0.0, 0.0]}
+    assert fold_node.FoldTask.plan_in_reach(t) is True
+    assert [k for k, _ in events] == ["plan_side_reach_warning"]
+
+
+def test_far_front_step_still_fails_with_a_side_stance_planned():
+    t, _, _ = _task(-0.86)
+    t.steps.append({"label": "side", "grasp": [0.1, -0.5], "fold": 0, "stance": "side"})
+    t.side = {"pose": [0.0, 0.0, 0.0]}
+    assert fold_node.FoldTask.plan_in_reach(t) is False
+
+
+def test_skip_unreachable_skips_a_step_at_check_reach_instead_of_failing():
+    t, _, events = _task(-0.86, skip=True)
+    assert fold_node.FoldTask.check_reach_or_skip(t, 1) is True and t.skipped_steps == {1}
+    assert fold_node.FoldTask.check_reach_or_skip(t, 0) is True and t.skipped_steps == {1}
+    t.skip_unreachable = False
+    assert fold_node.FoldTask.check_reach_or_skip(t, 1) is False
 
 
 def test_far_step_fails_the_plan_with_how_far_to_move():

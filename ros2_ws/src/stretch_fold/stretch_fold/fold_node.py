@@ -936,6 +936,7 @@ class FoldTask:
         self.side = None  # side stance (G.side_stance) for fold_style:=triangle, set in plan()
         self.shirt_min_iou = p("shirt_min_iou")
         self.skip_unreachable = p("skip_unreachable")
+        self.skipped_steps = set()  # step indices CheckReach skipped (skip_unreachable)
         self.align_base = p("align_base")
         self.aim_looks, self.look_target = p("aim_looks"), tuple(p("look_target"))
         self.look_bx, self.look_bx_low, self.low_z = p("look_base_x"), p("look_base_x_low"), p("low_surface_z")
@@ -1424,12 +1425,28 @@ class FoldTask:
                            "arm reaches " + ", ".join(f"{lo:.2f}-{hi:.2f}" for lo, hi in spans))
         return ok
 
+    def later_side_step(self, k):
+        """A side-stance step while the robot is still at the front stance (reach not known yet)."""
+        return self.steps[k].get("stance") == "side" and self.side is not None and not self.side.get("done")
+
+    def check_reach_or_skip(self, k):
+        """CheckReach: with skip_unreachable, a step out of reach from where the robot is now is
+        skipped (do_step and verify pass it through) instead of failing the fold."""
+        if self.check_reach(k):
+            return True
+        if not self.skip_unreachable:
+            return False
+        self.skipped_steps.add(k)
+        self.log.warn(f"skip_unreachable: skipping {self.steps[k]['label']}")
+        self.ev("step_skipped", step=self.steps[k]["label"])
+        return True
+
     def plan_in_reach(self):
         """Every step's grasp and place point within reach, checked before the first fold (run
         131535 folded three steps and then stopped on a shoulder 0.86 m out). Fails the plan
         with how far to move the shirt, unless skip_unreachable (the tree then drops those steps)."""
         out = [k for k in range(len(self.steps)) if not self.reach_planned(k)]
-        later = [k for k in out if self.steps[k].get("stance") == "side" and self.side is not None and not self.side.get("done")]
+        later = [k for k in out if self.later_side_step(k)]
         if later:
             # From the side stance: only an estimate before the move. Fold what can be folded from
             # here; CheckReach decides after Reposition, from the new pose and a new look.
@@ -1742,6 +1759,8 @@ class FoldTask:
         (up to twice), re-perceiving and snapping the grasp onto the observed cloth. After an
         empty grasp (post-lift check) the retry also moves 2 cm into the cloth and grasps at
         single-layer height."""
+        if k in self.skipped_steps:
+            return True
         st, fold = self.steps[k], self.folds[self.steps[k]["fold"]]
         self.view.step, self.view.grasp = st["label"], np.asarray(st["grasp"], float)
         self.view.place, self.view.fold_line = G.target_for(st["grasp"], fold), (fold[0], fold[1])
@@ -1793,6 +1812,8 @@ class FoldTask:
 
     def verify(self, k, final=False):
         """Execution monitoring: re-observe after a completed fold, compare with the ideal, optionally fix."""
+        if k in self.skipped_steps and not final:
+            return True
         st = self.steps[k]
         completes = all(s["fold"] != st["fold"] for s in self.steps[k + 1:])
         if not (final or k in self.inspect_steps or self.observe_every_step):
@@ -1898,8 +1919,9 @@ def build_tree(task: FoldTask, io: StretchIO, logger):
             if not folds_seq.children:
                 if task.skip_unreachable and task.steps:
                     # Partial fold: drop the steps whose grasp or place point the arm cannot reach
-                    # from here (check_reach logs which point), and run the rest.
-                    keep = [st for k, st in enumerate(task.steps) if task.reach_planned(k)]
+                    # from here (check_reach logs which point), and run the rest. Side-stance steps
+                    # are only estimated before the move: CheckReach skips them there if need be.
+                    keep = [st for k, st in enumerate(task.steps) if task.later_side_step(k) or task.reach_planned(k)]
                     skipped = [st["label"] for st in task.steps if st not in keep]
                     if skipped:
                         logger.warning(f"skip_unreachable: skipping {len(skipped)} of {len(task.steps)} steps: "
@@ -1913,7 +1935,7 @@ def build_tree(task: FoldTask, io: StretchIO, logger):
                     if st.get("stance") == "side" and (k == 0 or task.steps[k - 1].get("stance") != "side"):
                         folds_seq.add_child(J("Reposition", task.reposition))
                     folds_seq.add_child(S(st["label"], memory=True, children=[
-                        J("CheckReach", lambda k=k: task.check_reach(k)),
+                        J("CheckReach", lambda k=k: task.check_reach_or_skip(k)),
                         R("RetryPickPlace", J("PickPlace", lambda k=k: task.do_step(k)), num_failures=3),
                         J("Verify", lambda k=k: task.verify(k)),
                     ]))
