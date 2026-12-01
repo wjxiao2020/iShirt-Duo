@@ -1285,6 +1285,29 @@ class FoldTask:
                           f"later grasps held if > {self.grasp_held_margin:.4f}")
         return held
 
+    def record_gripper_frame(self, label, phase):
+        """Raw gripper-camera depth at the closed pinch, before any lift, saved for building a
+        no-lift grasp check offline (captures/grip_NNN_<phase>_depth.png, uint16 mm, + .json with
+        K, the camera pose and the grasp centre in the plan frame). Verify after the step labels it
+        (did the flap fold?). Recording only: never fails or delays the fold by more than ~1 s."""
+        if not self.rl or self.grasp_vision == "none":
+            return
+        try:
+            import cv2
+            depth, K, R, t = self.io.capture_gripper_depth(timeout=1.0)
+            gc = self.io.grasp_point()
+            self.n_gripframe = getattr(self, "n_gripframe", 0) + 1
+            name = f"grip{self.n_gripframe:03d}_{phase}"
+            cap = self.rl.dir / "captures"
+            cap.mkdir(exist_ok=True)
+            mm = np.nan_to_num(np.asarray(depth, float) * 1000.0, nan=0.0)
+            cv2.imwrite(str(cap / f"{name}_depth.png"), np.clip(mm, 0, 65535).astype(np.uint16))
+            (cap / f"{name}.json").write_text(json.dumps(RL._jsonable(
+                {"K": K, "R": R, "t": t, "grasp": gc, "step": label, "phase": phase})))
+            self.ev("gripper_frame", name=name, step=label, phase=phase)
+        except Exception as e:  # noqa: BLE001
+            self.ev("gripper_frame", step=label, phase=phase, error=f"{type(e).__name__}: {e}")
+
     def gripper_vision(self, label):
         """(held?, info) from one gripper-camera depth frame: True/False, or None if unusable."""
         try:
@@ -1869,6 +1892,7 @@ class FoldTask:
         self.log.info(f"{label}: at grasp, error {100*np.linalg.norm(gc[:2]-grasp_xy):.1f} cm xy / {100*(gc[2]-z_grasp):+.1f} cm z; "
                       f"base ({b[0]:.3f},{b[1]:.3f},{b[2]:.3f})")
         io.gripper(True)
+        self.record_gripper_frame(label, "closed")
         self.executed.append({"label": label, "kind": kind, "grasp": grasp_xy.tolist(), "target": target_xy.tolist(),
                               "t": round(time.time() - self.t0, 1)})
         try:
