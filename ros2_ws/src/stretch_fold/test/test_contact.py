@@ -403,14 +403,16 @@ def test_table_look_keeps_the_work_pose():
     assert io.lifts[0] == 0.98 and io.lifts[-1] == 0.98
 
 
-def test_floor_look_pulls_the_arm_in_and_turns_the_wrist_in_one_goal():
+def test_look_pulls_the_arm_in_before_turning_the_wrist():
+    # Run 144617: retract and wrist turn in one goal stalled the wrist against the robot.
     io = _look_io(0.23)
     io.q["wrist_extension"] = 0.40
-    io.clear_lift = 0.35
+    io.clear_lift = 0.20
     io.aim_head(0.0, -1.57, -1.19)
-    wrist = [g for g in io.goals if "joint_wrist_yaw" in g]
-    assert len(wrist) == 1 and wrist[0]["wrist_extension"] == pytest.approx(io.ARM_MIN, abs=0.02)
-    assert wrist[0]["joint_wrist_yaw"] == pytest.approx(1.57)
+    ret = [g for g in io.goals if "wrist_extension" in g]
+    turn = [g for g in io.goals if g.get("joint_wrist_yaw") == pytest.approx(1.57)]
+    assert ret[0]["joint_wrist_yaw"] == 0.0 and "wrist_extension" not in turn[0]
+    assert io.goals.index(ret[0]) < io.goals.index(turn[0])
 
 
 def test_base_drives_faster_only_with_the_arm_in():

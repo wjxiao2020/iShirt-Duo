@@ -838,14 +838,13 @@ class StretchIO:
         # Swing the gripper out of view (-1.2 presses on a stop in sim and shoves the base).
         # -0.8 (not -1.0) on the real robot: at -1.0 the gripper stalled against the lift carriage.
         yaw = self.look_yaw if self.look_yaw is not None else (1.57 if base_x > 0 else -0.8)
-        if self.clear_lift is not None:
-            # Floor: pull the arm in and turn the wrist out of view in one goal (one wait, not two).
-            self.send({"wrist_extension": 0.0, "joint_wrist_pitch": 0.0, "joint_wrist_yaw": yaw})
-            self.move_base_to_x(base_x)
-        else:
-            self.send({"wrist_extension": 0.0, "joint_wrist_pitch": PITCH_DOWN, "joint_wrist_yaw": 0.0})
-            self.move_base_to_x(base_x)
-            self.send({"joint_wrist_pitch": 0.0, "joint_wrist_yaw": yaw})
+        # Pull the arm in with the wrist pointing down, and only then turn it out of view. Doing
+        # both in one goal (d45c2b5) swung the gripper into the robot as the arm came in: the
+        # retract stopped 9 cm short and the wrist stalled against it for 10 s (run 144617),
+        # leaving the robot faulted.
+        self.send({"wrist_extension": 0.0, "joint_wrist_pitch": PITCH_DOWN, "joint_wrist_yaw": 0.0})
+        self.move_base_to_x(base_x)
+        self.send({"joint_wrist_pitch": 0.0, "joint_wrist_yaw": yaw})
         q = self.joint("joint_lift")
         self.send({"joint_head_pan": pan, "joint_head_tilt": tilt}, duration=2.0)
         try:  # a low look lift is a long drop: go at DROP_SPEED, and stop on contact rather than fail
