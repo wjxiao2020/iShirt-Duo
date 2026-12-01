@@ -1367,7 +1367,30 @@ class FoldTask:
         self.ev("plan", steps=[{"label": s["label"], "grasp": s["grasp"], "fold": s["fold"]} for s in self.steps],
                 folds=[[a, b, f] for a, b, f in self.folds])
         self._save()
-        return True
+        return self.plan_in_reach()
+
+    def plan_in_reach(self):
+        """Every step's grasp and place point within reach, checked before the first fold (run
+        131535 folded three steps and then stopped on a shoulder 0.86 m out). Fails the plan
+        with how far to move the shirt, unless skip_unreachable (the tree then drops those steps)."""
+        out = [k for k in range(len(self.steps)) if not self.check_reach(k)]
+        if not out:
+            return True
+        pts = [p for k in out for p in (self.steps[k]["grasp"], G.target_for(self.steps[k]["grasp"],
+                                                                             self.folds[self.steps[k]["fold"]]))]
+        far = max(-float(p[1]) for p in pts)  # distance out from the robot (plan frame y = 0 at the base)
+        ends = [self.io.ext_max - self.io.offs[pt][1] for pt in self.pitches if pt in self.io.offs]
+        reach = max(ends) if ends else None
+        labels = [self.steps[k]["label"] for k in out]
+        self.ev("plan_out_of_reach", steps=labels, farthest_m=far, reach_m=reach)
+        if self.skip_unreachable:
+            self.log.warn(f"out of reach, skipping: {'; '.join(labels)}")
+            return True
+        closer = f" (arm reaches {reach:.2f} m): move the shirt {far - reach + 0.03:.2f} m toward the robot" \
+            if reach is not None and far > reach else ": move the shirt (hem ~0.20 m out from the base)"
+        self.log.error(f"out of reach: {'; '.join(labels)}. Farthest point {far:.2f} m out{closer} and run "
+                       "again, or add skip_unreachable:=true for a partial fold")
+        return False
 
     # ---- execution
     def _cloud(self, extra_fold=None):
@@ -1496,13 +1519,17 @@ class FoldTask:
                     carry(np.r_[grasp_xy + s_ * (goal - grasp_xy), max(z_, place_z)], last=i == n, order="auto",
                           max_corrections=3 if i == n else 0)
             elif self.traj == "smooth" and io.pitch == place_pitch:
-                # Three moves: straight up to carry height, one level glide to above the goal with
-                # arm, lift and base moving together at matched speeds (no stop-start), then the
-                # guarded lower below. The flap stays up until it is over its place.
-                carry_z = max(lift_h, float(io.grasp_point()[2]))
-                io.lower_to(carry_z)
-                io.glide_to(np.r_[goal, carry_z])
-                io.move_to(np.r_[goal, carry_z], order="auto", max_corrections=2)
+                # G-fold profile in two glides (arm, lift and base together, no stop-start): rise to
+                # the peak over the fold line, then descend on a diagonal to just above the goal, so
+                # the flap is laid down progressively as the gripper moves on. Carrying level and
+                # then lowering straight down dropped the hanging flap onto itself (run 131535: each
+                # sleeve ended as a lump). Peak = height_ratio x half the travel: the length of
+                # flap hanging from the gripper when it is over the fold line.
+                peak = max(float(io.grasp_point()[2]),
+                           place_z + self.height_ratio * 0.5 * float(np.linalg.norm(goal - grasp_xy)))
+                io.glide_to(np.r_[grasp_xy + 0.5 * (goal - grasp_xy), peak])
+                io.glide_to(np.r_[goal, place_z + 0.01])
+                io.move_to(np.r_[goal, place_z + 0.01], order="auto", tol=0.015, max_corrections=1)
             else:
                 if self.traj == "smooth":
                     self.log.info(f"{label}: wrist pitch changes during the carry, using the flat path")
@@ -1769,8 +1796,9 @@ class FoldNode(Node):
         dp("inspect_steps", [3, 5])
         dp("observe_every_step", True)  # head looks after every step: feeds the pre-grasp check
         dp("grasp_miss_m", 0.02)
-        # carry path: "flat" (lift, carry level in stages, lower) | "smooth" (lift, one level glide with
-        # arm/lift/base together, lower) | "gfold" (see pick_place)
+        # carry path: "flat" (lift, carry level in stages, lower) | "smooth" (g-fold profile as two
+        # glides with arm/lift/base together: up to the fold line, diagonal down to the goal) | "gfold"
+        # (the same profile as stop-start waypoints)
         dp("traj", "flat")
         dp("height_ratio", 1.0)
         dp("carry_waypoints", 6)

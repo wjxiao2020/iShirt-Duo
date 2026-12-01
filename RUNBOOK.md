@@ -122,10 +122,12 @@ Window 3. One launch = one run, recorded to `~/stretch_fold_runs/<timestamp>/`.
 - [ ] Run the fold, hand on the run-stop:
 
 ```bash
-ros2 launch stretch_fold fold_robot.launch.py \
-  table_source:=param table_z:=0.0 look_mode:=front align_base:=false grasp_dz:=-0.005 touch_down:=never \
-  cloth:=shirt shirt:="white tee" surface:="lab floor" operator:=sean notes:="runbook run 1"
+ros2 launch stretch_fold fold_robot.launch.py shirt:="white tee" surface:="lab floor" operator:=sean notes:="runbook run 1"
 ```
+
+The defaults are the floor setup: `table_source:=param table_z:=0.0 look_mode:=front align_base:=false
+grasp_dz:=-0.005 touch_down:=never traj:=smooth grasp_check:=record grasp_check_lift:=0.10
+front_look_lift:=0.20 cloth:=shirt`. Pass any of them only to change it.
 
 Stages print in order: `PositionMode`, `CalibrateGripper`, `MeasureTable` (uses the param on the
 floor), `CalibrateReach`, `TouchDown` (skipped), `Perceive`, `Plan`, then one block per fold step. Success: the

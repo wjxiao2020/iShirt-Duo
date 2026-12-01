@@ -2,15 +2,17 @@
 
     ros2 launch stretch_core stretch_driver.launch.py mode:=position
     ros2 launch stretch_core d435i_high_resolution.launch.py
-    ros2 launch stretch_fold fold_robot.launch.py \\
-        shirt:="red tee S" surface:="black EVA mat" operator:=sean notes:="nail tips v1"
+    ros2 launch stretch_fold fold_robot.launch.py shirt:="white tee" surface:="lab floor" operator:=sean notes:="..."
 
 This launch also starts the gripper camera (D405, stretch_core d405_basic.launch.py) for the grasp
 check, and stops it when the fold ends. Already running it yourself? Add gripper_camera:=false:
 two drivers cannot open the same camera.
 
-The table height is measured with the head depth camera at start-up (MeasureTable). If that
-fails at a demo, bypass it with a tape-measured height: table_source:=param table_z:=0.74
+The defaults fold on the floor: surface height table_z (0 = bare floor; a few mm more on thick
+carpet), one head look from the parking spot (look_mode:=front), no TouchDown, the smooth carry,
+and grasp checks that are logged but never stop the fold. On a table instead:
+table_source:=measure look_mode:=sides align_base:=true grasp_dz:=0.012 (the table height is then
+measured with the head depth camera).
 
 Each run is recorded to its own directory, runs_dir/<YYYYmmdd-HHMMSS>[_tag]:
 run.json, events.jsonl, captures/, plan.json (from the node) and bag/ (rosbag2, joint states,
@@ -20,8 +22,9 @@ odom, TF, driver status; add record_camera:=true for the raw camera streams). Af
     ros2 run stretch_fold replay <run_dir>
     ros2 run stretch_fold push_runs <run_dir>   # re-push after labelling (runs auto-push to robot-runs)
 
-Park the robot with its base under the table edge, arm side facing the table, the shirt laid
-hem-toward-robot in front of it; odom starts where the driver was launched.
+Lay the shirt flat, hem toward the robot on the arm side, everything within ~0.77 m of the base
+centre (Plan stops the run and says how much closer when it is not); keep the floor under the
+retracted gripper clear. The plan frame is anchored where the robot stands at start-up.
 """
 
 from launch import LaunchDescription
@@ -33,8 +36,8 @@ from launch_ros.actions import Node
 from stretch_fold.recording import bag_process, new_run_dir
 
 ARGS = {
-    "table_source": "measure",  # "measure" (head depth camera) | "param" (use table_z)
-    "table_z": "0.74",  # only used with table_source:=param
+    "table_source": "param",  # "param" (use table_z: the floor) | "measure" (head depth camera: a table)
+    "table_z": "0.0",  # surface height (m) with table_source:=param; 0 = floor
     "layer_thickness": "0.002",  # real t-shirt layer
     "max_steps": "7",
     "viewer": "true",  # open the "Fold view" window (annotated head camera; display only)
@@ -42,9 +45,9 @@ ARGS = {
     # Lift height for look_mode:=front on the floor: the arm hangs in the camera's view, and the lower
     # it is, the less of the cloth near the robot it hides (0.35 hid the hem on 2026-12-01).
     "front_look_lift": "0.20",
-    "look_mode": "sides",  # "sides" (two looks, base drives +-0.6/0.9 m) | "front" (one look from the parking spot)  # aim the two head looks from the measured surface height (table or floor)
-    "align_base": "true",  # square up to the table edge / close the gap before folding
-    "grasp_dz": "0.012",  # grasp-centre height above the cloth top (m); on carpet/floor try -0.004
+    "look_mode": "front",  # "front" (one look from the parking spot) | "sides" (two looks, base drives +-0.6/0.9 m)
+    "align_base": "false",  # true (tables only): square up to the table edge / close the gap before folding
+    "grasp_dz": "-0.005",  # grasp-centre height above the cloth top (m); floor -0.005, table 0.012
     "skip_unreachable": "false",  # true: fold only the planned steps within reach (partial fold)
     # Wrist pitch for steps beyond the wrist-down reach (grasp centre 0.12-0.64 m out from the base
     # centre; -1.05 reaches 0.25-0.77 m). -1.57 = wrist down only.
@@ -53,7 +56,7 @@ ARGS = {
     "cloth": "shirt",  # "shirt" | "towel" (square towel, folded into quarters)
     "segment": "table_depth",  # depth-gated colour-vs-table (pale cloth, small tables) | "saturation"
     "use_fixer": "false",
-    "traj": "smooth",  # carry: "smooth" (up, one glide, down) | "flat" (staged) | "gfold"
+    "traj": "smooth",  # carry: "smooth" (up over the fold line, diagonal down onto the goal) | "flat" | "gfold"
     "height_ratio": "1.0",
     # record: check every grasp and log it, but fold anyway (the fingers cannot feel a thin sleeve and
     # the gripper camera missed held sleeves); gripper_pos: a miss re-perceives and retries
