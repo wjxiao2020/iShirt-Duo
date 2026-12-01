@@ -578,8 +578,17 @@ class StretchIO:
         under the gripper can be hit)."""
         if self.pitch == pitch and abs(self.joint("joint_wrist_pitch") - pitch) < 0.05:
             return
-        self._raise_clear()
+        if self.clear_lift is None:
+            self._raise_clear()
+        elif pitch < self.joint("joint_wrist_pitch") - 0.05:
+            # Floor: no trip to the top of the mast. Turning back toward pointing down drops the
+            # grasp centre ~12 cm, so start at least TURN_DOWN_Z above the surface; turning forward
+            # raises it (and moves it out), so it can turn right where it is.
+            if float(self.grasp_point()[2]) < self.table_z + self.TURN_DOWN_Z:
+                self.lower_to(self.table_z + self.TURN_DOWN_Z)
         self.turn_wrist(pitch)
+
+    TURN_DOWN_Z = 0.16  # m above the surface: lowest grasp-centre height for turning the wrist back down
 
     def turn_wrist(self, pitch):
         """Turn the wrist to `pitch` where it is and measure the gantry offset there. The caller
@@ -978,6 +987,7 @@ class FoldTask:
         self.look_bx, self.look_bx_low, self.low_z = p("look_base_x"), p("look_base_x_low"), p("low_surface_z")
         self.look_mode, self.front_ty, self.front_lift = p("look_mode"), p("front_look_target_y"), p("front_look_lift")
         self.look_clear_lift = p("look_clear_lift")
+        self.hover_floor = p("hover_floor")
         self.view = V.ViewState()
         self.view_snap = None  # name of the next view snapshot to save (set on behaviour-tree step ends)
         self.align_tol = p("align_angle_tol_deg")
@@ -1702,7 +1712,7 @@ class FoldTask:
         self.bev0 = G.raster(self.flat_pts, *self.grid)
         self._save()
 
-    PITCH_TURN_Z = 0.20  # m above the surface: lowest grasp-centre height for turning the wrist mid-carry
+    PITCH_TURN_Z = StretchIO.TURN_DOWN_Z  # m above the surface: lowest grasp-centre height for turning the wrist mid-carry
 
     def pick_place(self, grasp_xy, target_xy, label, kind="step", low=False):
         """low=True grasps at single-layer height whatever the fold model predicts (used on the
@@ -1726,7 +1736,10 @@ class FoldTask:
         z_grasp = self.grasp_z(n_grasp, pitch)
         stack_top = self.table_z + (0.004 + (n_goal - 1) * self.layer_t if n_goal >= 1 else 0.0)
         place_z = max(self.table_z + self.place_height, stack_top + 0.012)
-        hover = self.table_z + 0.10
+        # Approach / leave height: just above the cloth on the floor (Sean: the arm went far higher
+        # than it needs to), 10 cm on a table.
+        low = self.table_z < self.low_z
+        hover = max(self.table_z + (self.hover_floor if low else 0.10), z_grasp + 0.03, place_z + 0.03)
         lift_h = self.table_z + max(0.06, self.lift_frac * dist)
         self.log.info(f"{label}: grasp {np.round(grasp_xy, 3)} ({n_grasp} layers) -> {np.round(target_xy, 3)} "
                       f"({dist*100:.0f} cm, stack {n_goal}), place z {place_z - self.table_z:.3f}")
@@ -2135,7 +2148,8 @@ class FoldNode(Node):
         dp("look_mode", "sides")  # "sides": two looks from base_x +-look_base_x | "front": one look from the
         #                          parking spot (no driving: no odometry drift between looking and grasping)
         dp("front_look_target_y", -0.52)  # aim point (plan y) of the front look
-        dp("look_clear_lift", 0.35)  # floor, front looks: lift for the arm moves around a look and after it (not the top)
+        dp("look_clear_lift", 0.20)  # floor, front looks: lift for the arm moves around a look and after it (not the top)
+        dp("hover_floor", 0.06)  # m: grasp-centre height above the floor for approaching and leaving a grasp/place
         dp("front_look_lift", 0.20)  # arm height for a front look at a low surface: low, so it hides less of the cloth
         dp("align_base", True)  # AlignToTable: square up to the table edge and close the gap before folding
         dp("align_angle_tol_deg", 1.5)

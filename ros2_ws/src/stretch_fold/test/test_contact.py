@@ -419,3 +419,16 @@ def test_base_drives_faster_only_with_the_arm_in():
     assert io.base_speed() == io.BASE_SPEED_STOWED > io.BASE_SPEED
     io.q["wrist_extension"] = 0.30
     assert io.base_speed() == io.BASE_SPEED
+
+
+def test_floor_wrist_turns_without_the_trip_to_the_top():
+    io = _look_io(0.19)
+    io.clear_lift, io.table_z, io.pitch = 0.20, 0.0, fold_node.PITCH_DOWN
+    io.q["joint_wrist_pitch"] = fold_node.PITCH_DOWN
+    io.grasp_point = lambda: np.array([0.0, -0.5, io.q["joint_lift"] - 0.13])
+    io.lower_to = lambda z, **kw: io.send({"joint_lift": z + 0.13})
+    io.turn_wrist = lambda p: (io.q.update({"joint_wrist_pitch": p}), setattr(io, "pitch", p))
+    io.set_pitch(-1.05)  # forward: turns where it is (6 cm up)
+    assert io.lifts == [] and io.pitch == -1.05
+    io.set_pitch(fold_node.PITCH_DOWN)  # back down: only up to TURN_DOWN_Z, not the top
+    assert io.lifts == [pytest.approx(io.TURN_DOWN_Z + 0.13)] and max(io.lifts) < 0.5

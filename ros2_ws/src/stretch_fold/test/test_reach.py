@@ -61,7 +61,7 @@ class Arm:
 def _task(pitches=(DOWN, FWD)):
     io = Arm()
     t = types.SimpleNamespace(
-        io=io, pitches=list(pitches), table_z=0.015, reach_z_min={}, layer_t=0.002, grasp_dz=0.0, overshoot=0.02,
+        io=io, pitches=list(pitches), table_z=0.015, low_z=0.3, hover_floor=0.06, reach_z_min={}, layer_t=0.002, grasp_dz=0.0, overshoot=0.02,
         place_height=0.025, lift_frac=0.55, grasp_check="none", traj="flat", grid=(None, None, 0.005),
         executed=[], t0=0.0, log=types.SimpleNamespace(info=lambda *a: None), events=[],
         PITCH_TURN_Z=fold_node.FoldTask.PITCH_TURN_Z)
