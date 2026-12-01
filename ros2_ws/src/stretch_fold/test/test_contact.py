@@ -200,7 +200,7 @@ def test_first_held_grasp_sets_the_threshold():
     assert fold_node.FoldTask.holding(t, "3/7 hem") is True  # judged against the 0.002 floor
     assert t.margin_calibrated and t.grasp_held_margin == pytest.approx(0.5 * (TEE - EMPTY))
     assert fold_node.FoldTask.holding(t, "5/7 hem") is True  # same bite passes the new threshold
-    assert fold_node.FoldTask.holding(_check_task([EMPTY + 0.0003], vision=True)) is False
+    assert fold_node.FoldTask.holding(_check_task([EMPTY + 0.0003], vision=False)) is False
 
 
 def test_threads_only_bite_does_not_calibrate():
@@ -214,21 +214,35 @@ def test_threads_only_bite_does_not_calibrate():
 def test_fingers_close_again_before_the_reading():
     # The gripper eases its squeeze off after a stall, so the reading must follow a fresh close:
     # a pinch of carpet that stayed behind then reads as the empty close.
-    t = _check_task([EMPTY + 0.0003], vision=True)
+    t = _check_task([EMPTY + 0.0003], vision=False)
     assert fold_node.FoldTask.holding(t) is False
     assert t.io.calls == ["close", "read"]
-    assert t.last_grasp_reason == "empty" and t.vision_calls == 0 and not t.margin_calibrated
+    assert t.last_grasp_reason == "empty" and t.vision_calls == 1 and not t.margin_calibrated
 
 
-def test_no_gripper_camera_falls_back_to_the_fingers():
-    t = _check_task([TEE], vision=None)
-    assert fold_node.FoldTask.holding(t) is True and t.margin_calibrated
+SLEEVE = EMPTY + 0.0006  # run 20261201-124400: a held sleeve, fingers barely apart
+
+
+def test_thin_sleeve_held_when_the_camera_sees_it():
+    t = _check_task([SLEEVE], vision=True)
+    assert fold_node.FoldTask.holding(t, "1/7 sleeve") is True
+    assert t.events[0][1]["decided_by"] == "camera"
+    assert not t.margin_calibrated  # fingers did not register it: no threshold from this bite
+
+
+def test_no_gripper_camera_keeps_the_grasp():
+    assert fold_node.FoldTask.holding(_check_task([TEE], vision=None)) is True
+    t = _check_task([SLEEVE], vision=None)
+    assert fold_node.FoldTask.holding(t) is True  # fingers cannot rule out a thin sleeve
+    assert t.events[0][1]["decided_by"] == "unchecked"
 
 
 def test_vision_log_mode_records_but_does_not_decide():
     t = _check_task([TEE], vision=False, vision_mode="log")
     assert fold_node.FoldTask.holding(t) is True
     assert t.events[0][1]["vision"] is False
+    t = _check_task([SLEEVE], vision=True, vision_mode="log")
+    assert fold_node.FoldTask.holding(t) is False and t.events[0][1]["vision"] is True
 
 
 def test_grasp_height_never_below_touch_down():

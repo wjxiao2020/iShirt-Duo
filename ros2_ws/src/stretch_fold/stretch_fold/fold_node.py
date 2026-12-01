@@ -1017,7 +1017,7 @@ class FoldTask:
     def holding(self, label=""):
         """Post-lift grasp check, after closing at the surface and lifting grasp_check_lift.
         True/False, None if the check is off or uncalibrated; the reason for False is left in
-        self.last_grasp_reason. Both must agree:
+        self.last_grasp_reason. Two signals:
 
         fingers  closed again after the lift, the fingers stop more than the threshold short of the
                  empty close. The SG3 gripper's overload sentry eases the goal open once a squeeze
@@ -1026,9 +1026,13 @@ class FoldTask:
                  same sequence as calibrate_gripper, so both readings see the same backoff. Before the
                  first held grasp the threshold is pinch_min_delta (4x the empty-close noise); with
                  pinch_calibration the first held grasp then sets it to pinch_margin_frac of its own
-                 reading. A thin tee reads only ~0.0097 rad (3.3 mm of jaw) above empty.
-        vision   (grasp_vision:=require) the gripper camera sees cloth hanging between the fingertips and
-                 the surface (grasp_vision.tent_area). No usable image: decided without it."""
+                 reading. A tee's hem reads ~0.01 rad above empty, but a single sleeve only ~0.0006,
+                 inside the empty-close noise.
+        vision   the gripper camera sees cloth hanging between the fingertips and the surface
+                 (grasp_vision.tent_area). Looked at on every grasp, whatever the fingers say.
+
+        grasp_vision:=require: the camera decides; with no usable image the grasp is kept (the fingers
+        cannot rule out thin cloth). log: the fingers decide, the camera is only recorded. none: fingers."""
         self.last_grasp_reason = None
         if self.grasp_check != "gripper_pos" or self.grip_empty is None:
             return None
@@ -1039,17 +1043,28 @@ class FoldTask:
         delta = q - self.grip_empty
         fingers = delta > thr
         vision, vis = (None, {})
-        if self.grasp_vision != "none" and fingers:  # only worth a look if the fingers say held
+        if self.grasp_vision != "none":
             vision, vis = self.gripper_vision(label)
-        held = fingers and not (self.grasp_vision == "require" and vision is False)
-        reason = None if held else ("empty" if not fingers else "vision_empty")
+        if self.grasp_vision == "require" and vision is not None:
+            held, decided = vision, "camera"
+        elif self.grasp_vision == "require":
+            # No usable camera image. A thin sleeve barely moves the fingers (0.0006 rad on
+            # 2026-12-01, inside the empty-close noise), so "fingers empty" proves nothing: keep
+            # the grasp rather than drop a good one; Verify still checks the fold afterwards.
+            held, decided = True, "fingers" if fingers else "unchecked"
+        else:
+            held, decided = fingers, "fingers"
+        reason = None if held else ("vision_empty" if fingers else "empty")
         self.last_grasp_reason = reason
-        self.ev("grasp_check", step=label, finger=q, empty=self.grip_empty, margin=thr,
-                fingers=fingers, vision=vision, vision_info=vis, held=held, reason=reason, calibrating=calibrating)
+        self.ev("grasp_check", step=label, finger=q, empty=self.grip_empty, margin=thr, fingers=fingers,
+                vision=vision, vision_info=vis, held=held, decided_by=decided, reason=reason, calibrating=calibrating)
         self.log.info(f"grasp check {label}: finger {q:.4f} vs empty {self.grip_empty:.4f} (thr {thr:.4f})"
                       + ("" if vision is None else f", gripper camera {vis.get('area_cm2', 0):.1f} cm2 hanging")
-                      + f" -> {'HELD' if held else 'EMPTY (' + reason + ')'}")
-        if held and calibrating:
+                      + f" -> {'HELD' if held else 'EMPTY (' + reason + ')'} [{decided}]")
+        if decided == "unchecked":
+            self.log.warn(f"grasp check {label}: no gripper-camera image and the fingers cannot feel thin cloth; "
+                          "assuming held (is the D405 publishing?)")
+        if held and fingers and calibrating:
             self.grasp_held_margin = max(self.pinch_min_delta, self.pinch_margin_frac * delta)
             self.margin_calibrated = True
             self.ev("grasp_margin_calibrated", step=label, delta=delta, margin=self.grasp_held_margin,

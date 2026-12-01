@@ -53,11 +53,11 @@ ARGS = {
     "traj": "flat",
     "height_ratio": "1.0",
     "grasp_check": "gripper_pos",
-    # Grasp check after closing at the surface, lifting grasp_check_lift and closing again: held if
-    #  - the fingers stop short of the empty close by more than the threshold. pinch_calibration: the
-    #    first held grasp sets it (half its reading; 0.002 rad until then). Else grasp_held_margin.
-    #  - grasp_vision:=require: the gripper camera sees cloth hanging from the fingertips (no camera
-    #    images: the fingers decide). log = record only, none = off.
+    # Grasp check after closing at the surface, lifting grasp_check_lift and closing again:
+    #  - grasp_vision:=require: held if the gripper camera sees cloth hanging from the fingertips;
+    #    no usable image: kept (the fingers cannot feel a thin sleeve).
+    #  - log / none: the fingers decide: held if they stop short of the empty close by more than the
+    #    threshold (pinch_calibration: the first held grasp sets it; 0.002 rad until then).
     "pinch_calibration": "true",
     "grasp_held_margin": "0.005",
     "grasp_check_lift": "0.05",

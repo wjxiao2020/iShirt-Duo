@@ -138,11 +138,12 @@ within 0.12–0.77 m. Steps out of reach fail at `CheckReach`, or are dropped wi
 
 **Grasp check.** After each pinch the gripper lifts 5 cm and closes again (the gripper eases its
 squeeze off after a pinch, so a pinch of carpet that stays behind would otherwise leave the fingers
-open). The grasp counts as held only if both agree:
-- the fingers stop before fully closed (the first held grasp of the run sets this
-  threshold for the shirt and gripper in use; `pinch_calibration:=false` uses `grasp_held_margin`);
-- the gripper camera sees cloth hanging from the fingertips (`grasp_vision:=require`; `log` only
-  records it, `none` turns it off). Each check saves `gripcam_*.png` (red: hanging cloth).
+open). With the default `grasp_vision:=require`, the gripper camera decides: the grasp is held if
+it sees cloth hanging from the fingertips. Each check saves `gripcam_*.png` (red: hanging cloth).
+With no usable camera image the grasp is kept, because the fingers cannot feel thin cloth: a hem
+holds them ~0.01 rad apart, a single sleeve ~0.0006, inside the empty-close noise.
+`grasp_vision:=log` lets the fingers decide (held if they stop short of the empty close; the first
+held grasp sets that threshold) and only records the camera; `none` turns the camera off.
 
 Otherwise the gripper lets go and the step retries.
 
