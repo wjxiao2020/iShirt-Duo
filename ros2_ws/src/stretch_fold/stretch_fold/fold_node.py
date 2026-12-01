@@ -791,10 +791,15 @@ class StretchIO:
 
     look_lift = 0.80  # lift height during head looks (FoldTask lowers it for front looks at the floor)
     look_yaw = None  # gripper yaw during head looks; None = by side (below)
+    # Lift for the arm moves around a head look (retract, wrist turn) and where the arm waits after
+    # it. None: the top (0.98), for tables, where a low wrist turn hits the table edge. On the floor
+    # FoldTask sets look_clear_lift: nothing to hit there but the cloth, and the trip to the top
+    # and back cost ~20 s per look (run 141711).
+    clear_lift = None
 
     def aim_head(self, base_x, pan, tilt):
         """Stow the arm out of view, drive aside, aim the head."""
-        self._raise_clear()
+        self._raise_clear(0.98 if self.clear_lift is None else self.clear_lift)
         self.send({"wrist_extension": 0.0, "joint_wrist_pitch": PITCH_DOWN, "joint_wrist_yaw": 0.0})
         self.move_base_to_x(base_x)
         # Swing the gripper out of view (-1.2 presses on a stop in sim and shoves the base).
@@ -868,6 +873,17 @@ class StretchIO:
                     return rgb, K, R, t
             time.sleep(0.05)
         raise MotionError("no fresh camera image")
+
+    def after_look(self):
+        """Arm back to grasping after a head look: the work pose (lift at the top), or on the floor
+        (clear_lift) just up to clear_lift, wrist down, so the next grasp or a re-look starts low."""
+        if self.clear_lift is None:
+            return self.work_pose()
+        self._raise_clear(self.clear_lift)
+        self.send({"joint_wrist_pitch": PITCH_DOWN, "joint_wrist_yaw": 0.0, "joint_wrist_roll": 0.0,
+                   "joint_head_pan": -1.57, "joint_head_tilt": -0.9}, duration=1.5)
+        self.pitch = PITCH_DOWN
+        self.calibrate()
 
     def work_pose(self):
         self._raise_clear()
@@ -943,6 +959,7 @@ class FoldTask:
         self.aim_looks, self.look_target = p("aim_looks"), tuple(p("look_target"))
         self.look_bx, self.look_bx_low, self.low_z = p("look_base_x"), p("look_base_x_low"), p("low_surface_z")
         self.look_mode, self.front_ty, self.front_lift = p("look_mode"), p("front_look_target_y"), p("front_look_lift")
+        self.look_clear_lift = p("look_clear_lift")
         self.view = V.ViewState()
         self.view_snap = None  # name of the next view snapshot to save (set on behaviour-tree step ends)
         self.align_tol = p("align_angle_tol_deg")
@@ -1297,7 +1314,7 @@ class FoldTask:
                 m = P.segment(rgb)
             b, _ = G.birdseye(m, K, R, t, self.table_z, *self.grid)
             bev = b if bev is None else (bev | b)
-        self.io.work_pose()
+        self.io.after_look()
         return bev
 
     def aimed_looks(self):
@@ -1315,6 +1332,7 @@ class FoldTask:
             low = self.table_z < self.low_z
             self.io.look_lift = self.front_lift if low else 0.80
             self.io.look_yaw = 1.57 if low else None
+            self.io.clear_lift = max(self.look_clear_lift, self.front_lift) if low else None
             pan = math.atan2(self.front_ty - h[1], 0.0 - h[0])
             tilt = -math.atan2(h[2] - self.table_z, math.hypot(h[0], self.front_ty - h[1]))
             return [(0.0, float(pan), float(np.clip(tilt, -1.45, 0.0)))]
@@ -2056,6 +2074,7 @@ class FoldNode(Node):
         dp("look_mode", "sides")  # "sides": two looks from base_x +-look_base_x | "front": one look from the
         #                          parking spot (no driving: no odometry drift between looking and grasping)
         dp("front_look_target_y", -0.52)  # aim point (plan y) of the front look
+        dp("look_clear_lift", 0.35)  # floor, front looks: lift for the arm moves around a look and after it (not the top)
         dp("front_look_lift", 0.20)  # arm height for a front look at a low surface: low, so it hides less of the cloth
         dp("align_base", True)  # AlignToTable: square up to the table edge and close the gap before folding
         dp("align_angle_tol_deg", 1.5)

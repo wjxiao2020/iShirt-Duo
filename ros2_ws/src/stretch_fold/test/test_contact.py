@@ -360,3 +360,41 @@ def test_retract_stopped_far_out_still_raises():
     io = _arm_io(Arm(stop=0.20))
     with pytest.raises(fold_node.Contact):
         io.send({"wrist_extension": 0.0, "joint_wrist_pitch": -1.57})
+
+
+def _look_io(q0):
+    io = object.__new__(fold_node.StretchIO)
+    io.q = {"joint_lift": q0}
+    io.lifts = []
+    io.joint = lambda name: io.q.get(name, 0.0)
+
+    def send(joints, **kw):
+        if "joint_lift" in joints:
+            io.lifts.append(round(joints["joint_lift"], 3))
+        io.q.update(joints)
+    io.send = send
+    io.move_base_to_x = lambda x: None
+    io.calibrate = lambda: None
+    io.ev = lambda kind, **d: None
+    io.log = types.SimpleNamespace(info=lambda *a: None, warn=lambda *a: None)
+    io.look_lift, io.look_yaw = 0.20, 1.57
+    io.work_pose = lambda: send({"joint_lift": 0.98})
+    return io
+
+
+def test_floor_look_stays_low():
+    # Run 141711: each look went 0.23 -> 0.98 -> 0.20 -> 0.98 on the lift (~20 s). On the floor
+    # (clear_lift) the arm only rises to clear_lift around the look and waits there after it.
+    io = _look_io(0.23)
+    io.clear_lift = 0.35
+    io.aim_head(0.0, -1.57, -1.19)
+    io.after_look()
+    assert io.lifts == [0.35, 0.20, 0.35] and max(io.lifts) < 0.5
+
+
+def test_table_look_keeps_the_work_pose():
+    io = _look_io(0.80)
+    io.clear_lift = None
+    io.aim_head(0.0, -1.57, -1.19)
+    io.after_look()
+    assert io.lifts[0] == 0.98 and io.lifts[-1] == 0.98
