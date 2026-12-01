@@ -41,10 +41,12 @@ def _io(lift, responses=None):
     io.ev = lambda kind, **d: io.events.append(kind)
     io.fjt = types.SimpleNamespace(wait_for_server=lambda timeout_sec: True)
     io.lift_range = (0.1, 1.09)
+    io.pitch, io.offs, io.lift_min = fold_node.PITCH_DOWN, {}, {}
+    io.set_pitch = lambda pitch: setattr(io, "pitch", pitch)
     io.joint = lambda name: lift.q
     io.grasp_point = lambda: np.array([0.0, -0.3, lift.q - MODEL_OFF])
     io.wait_settled = lambda **kw: True
-    io.work_pose = lambda: setattr(lift, "q", 0.98)
+    io.work_pose = lambda: (setattr(lift, "q", 0.98), setattr(io, "pitch", fold_node.PITCH_DOWN))
     if responses is None:
         io._execute = lift.execute
     else:
@@ -132,8 +134,20 @@ def test_touch_down_finds_the_bin_and_raises_lift_limit():
     assert r["model_lift"] == pytest.approx(0.142)
     assert r["lift"] == pytest.approx(0.158)
     assert r["z"] == pytest.approx(0.016)
-    assert io.lift_range[0] == pytest.approx(0.160)
+    assert io.lift_lo() == pytest.approx(0.160)
     assert lift.q == pytest.approx(0.98)  # back in the work pose
+
+
+def test_touch_down_limits_only_its_wrist_pitch():
+    # Pitched forward the lift goes ~12 cm lower for the same height; a tray at the foot of the mast
+    # stops the carriage there. That stop must not apply to wrist-down grasps, and vice versa.
+    io = _io(Lift(stop=0.134))
+    r = io.touch_down(floor_z=0.0, pitch=-1.05)
+    assert r["contact"] and r["pitch"] == -1.05
+    assert io.lift_lo(-1.05) == pytest.approx(0.136)
+    assert io.lift_lo(fold_node.PITCH_DOWN) == pytest.approx(0.1)
+    assert io.pitch == fold_node.PITCH_DOWN  # back in the work pose
+    assert io.lift_range == (0.1, 1.09)
 
 
 def test_touch_down_stop_above_start_height():
@@ -146,7 +160,7 @@ def test_touch_down_stop_above_start_height():
 def test_touch_down_without_a_stop_keeps_limits():
     io = _io(Lift())
     r = io.touch_down(floor_z=0.0)
-    assert not r["contact"] and io.lift_range == (0.1, 1.09)
+    assert not r["contact"] and io.lift_lo() == pytest.approx(0.1)
     assert r["lift"] == pytest.approx(0.142 - 0.04)
 
 
@@ -218,8 +232,9 @@ def test_vision_log_mode_records_but_does_not_decide():
 
 
 def test_grasp_height_never_below_touch_down():
-    t = types.SimpleNamespace(table_z=0.0, layer_t=0.002, grasp_dz=-0.004, reach_z_min=None)
+    t = types.SimpleNamespace(table_z=0.0, layer_t=0.002, grasp_dz=-0.004, reach_z_min={})
     assert fold_node.FoldTask.grasp_z(t, 1) == pytest.approx(0.0)
-    t.reach_z_min = 0.018
+    t.reach_z_min = {fold_node.PITCH_DOWN: 0.018}
     assert fold_node.FoldTask.grasp_z(t, 1) == pytest.approx(0.018)
     assert fold_node.FoldTask.grasp_z(t, 12) == pytest.approx(0.022)  # thick stack: model wins
+    assert fold_node.FoldTask.grasp_z(t, 1, pitch=-1.05) == pytest.approx(0.0)  # found wrist down only

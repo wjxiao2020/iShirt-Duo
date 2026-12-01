@@ -43,6 +43,9 @@ ARGS = {
     "align_base": "true",  # square up to the table edge / close the gap before folding
     "grasp_dz": "0.012",  # grasp-centre height above the cloth top (m); on carpet/floor try -0.004
     "skip_unreachable": "false",  # true: fold only the planned steps within reach (partial fold)
+    # Wrist pitch for steps beyond the wrist-down reach (grasp centre 0.12-0.64 m out from the base
+    # centre; -1.05 reaches 0.25-0.77 m). -1.57 = wrist down only.
+    "reach_pitch": "-1.05",
     "towel_size": "0",  # m, side of a square towel (e.g. 0.32): sanity-checks the detection; 0 = off
     "cloth": "shirt",  # "shirt" | "towel" (square towel, folded into quarters)
     "segment": "table_depth",  # depth-gated colour-vs-table (pale cloth, small tables) | "saturation"
@@ -103,7 +106,7 @@ def _setup(context):
         "grasp_held_margin": float(lc("grasp_held_margin")), "out_dir": str(out), "record": True,
         "pinch_calibration": lc("pinch_calibration") == "true", "grasp_check_lift": float(lc("grasp_check_lift")),
         "grasp_vision": lc("grasp_vision"),
-        "touch_down": lc("touch_down"),
+        "touch_down": lc("touch_down"), "reach_pitch": float(lc("reach_pitch")),
         "meta_shirt": lc("shirt"), "meta_surface": lc("surface"), "meta_operator": lc("operator"),
         "meta_notes": lc("notes"),
     }

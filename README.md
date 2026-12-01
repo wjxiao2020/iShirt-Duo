@@ -128,6 +128,14 @@ cover it with a cloth, mat or cardboard, ideally darker than the towel. Each cam
 edge is more than 15 cm away and there is room to turn, turns, drives in to 6 cm and turns back.
 Disable with `align_base:=false`.
 
+**Reach.** The arm decides how far out the robot can grasp. 
+With the wrist pointing down it reaches 0.12–0.64 m from the base centre. 
+Steps beyond that pitch the wrist forward (`reach_pitch:=-1.05`, 0.25–0.77 m; `-1.57` turns this off), 
+and a fold across the whole shirt (hem up to the shoulders) turns the wrist in the air during the carry. 
+Lay the shirt hem-first close to the base, so that everything from the hem to the shoulders falls
+within 0.12–0.77 m. Steps out of reach fail at `CheckReach`, or are dropped with
+`skip_unreachable:=true`.
+
 **Grasp check.** After each pinch the gripper lifts 5 cm and closes again (the gripper eases its
 squeeze off after a pinch, so a pinch of carpet that stays behind would otherwise leave the fingers
 open). The grasp counts as held only if both agree:
@@ -139,8 +147,9 @@ open). The grasp counts as held only if both agree:
 Otherwise the gripper lets go and the step retries.
 
 **On the floor** (`table_source:=param table_z:=0`), `TouchDown` steps the retracted arm down until
-it stops, and grasps never go below that point. This covers a bin on the mast, thick carpet or an
-uncalibrated URDF on whichever robot you get. Keep the floor under the retracted gripper clear.
+it stops, and grasps never go below that point. It does this once per wrist pitch in use. This
+covers a bin or tray on the mast, thick carpet or an uncalibrated URDF on whichever robot you get.
+Keep the floor under the retracted gripper clear (up to ~0.3 m out from the base centre).
 Disable with `touch_down:=never`.
 
 Each run is recorded to `~/stretch_fold_runs/<timestamp>/`. Afterwards, label it, then copy it

@@ -1,0 +1,110 @@
+"""Wrist pitch per step: pointing down where it reaches, reach_pitch beyond, and a wrist turn in the
+air for a fold deeper than one pitch's band. Fake arm, no driver."""
+
+import types
+
+import numpy as np
+import pytest
+
+fold_node = pytest.importorskip("stretch_fold.fold_node")
+
+DOWN, FWD = fold_node.PITCH_DOWN, -1.05
+# Grasp-centre reach out from the base centre (-y), as measured on stretch-se3-3134.
+BANDS = {DOWN: (0.115, 0.635), FWD: (0.248, 0.768)}
+RISE = 0.122  # grasp centre rises this much going from pointing down to FWD at the same lift
+
+
+class Arm:
+    """Gantry stand-in: the grasp centre moves where it is sent; reach is the pitch's y band."""
+
+    def __init__(self):
+        self.p, self.pitch, self.log = np.array([0.0, -0.3, 0.3]), DOWN, []
+
+    def reachable(self, p, margin=0.0, pitch=None):
+        lo, hi = BANDS[self.pitch if pitch is None else pitch]
+        return lo - margin <= -p[1] <= hi + margin
+
+    def set_pitch(self, pitch):
+        if pitch != self.pitch:
+            self.p[2] = 0.98
+            self.turn_wrist(pitch)
+
+    def turn_wrist(self, pitch):
+        self.p[2] += RISE if pitch == FWD else -RISE
+        self.log.append(("turn", pitch, float(self.p[2])))
+        self.pitch = pitch
+
+    def move_to(self, p, **kw):
+        if not self.reachable(p, margin=0.01):
+            raise fold_node.Unreachable(f"{p} at pitch {self.pitch}")
+        self.p = np.asarray(p, float).copy()
+        self.log.append(("move", self.pitch, float(p[1])))
+        return 0.0
+
+    def lower_to(self, z, **kw):
+        self.p[2] = z
+        return "reached"
+
+    def grasp_point(self):
+        return self.p.copy()
+
+    def base_xy_yaw(self):
+        return np.zeros(3)
+
+    def hold_heading(self):
+        pass
+
+    def gripper(self, closed):
+        self.log.append(("grip", closed))
+
+
+def _task(pitches=(DOWN, FWD)):
+    io = Arm()
+    t = types.SimpleNamespace(
+        io=io, pitches=list(pitches), table_z=0.015, reach_z_min={}, layer_t=0.002, grasp_dz=0.0, overshoot=0.02,
+        place_height=0.025, lift_frac=0.55, grasp_check="none", traj="flat", grid=(None, None, 0.005),
+        executed=[], t0=0.0, log=types.SimpleNamespace(info=lambda *a: None), events=[],
+        PITCH_TURN_Z=fold_node.FoldTask.PITCH_TURN_Z)
+    t.ev = lambda kind, **d: t.events.append((kind, d))
+    t._cloud = lambda: np.zeros((0, 2))
+    for name in ("_reaches", "pitch_for", "step_pitches", "grasp_z"):
+        setattr(t, name, getattr(fold_node.FoldTask, name).__get__(t))
+    return t
+
+
+@pytest.mark.parametrize("grasp_y, place_y, want", [
+    (-0.30, -0.30, (DOWN, DOWN)),  # hem corner: wrist down
+    (-0.72, -0.72, (FWD, FWD)),  # shoulder past the wrist-down reach
+    (-0.25, -0.75, (FWD, FWD)),  # hem up to the shoulders, inside the forward band
+    (-0.20, -0.75, (DOWN, FWD)),  # hem up to the shoulders: deeper than one band
+    (-0.75, -0.20, (FWD, DOWN)),  # top down to the hem
+    (-0.82, -0.82, None),  # past every pitch
+])
+def test_step_pitches(grasp_y, place_y, want):
+    assert _task().step_pitches(np.array([0.0, grasp_y]), np.array([0.1, place_y])) == want
+
+
+def test_reach_pitch_off_keeps_wrist_down_only():
+    assert _task(pitches=(DOWN,)).step_pitches(np.array([0.0, -0.72]), np.array([0.1, -0.72])) is None
+
+
+def test_fold_across_the_shirt_turns_the_wrist_in_the_air():
+    t = _task()
+    fold_node.FoldTask.pick_place(t, np.array([0.0, -0.20]), np.array([0.0, -0.75]), "7/7 hem up")
+    turns = [e for e in t.io.log if e[0] == "turn"]
+    assert len(turns) == 1 and turns[0][1] == FWD
+    # Turned with the gripper well above the surface, before any move that needs the forward pitch.
+    assert turns[0][2] >= t.table_z + t.PITCH_TURN_Z
+    i_turn = t.io.log.index(turns[0])
+    assert all(e[1] == DOWN for e in t.io.log[:i_turn] if e[0] == "move")
+    assert all(e[1] == FWD for e in t.io.log[i_turn:] if e[0] == "move")
+    assert t.io.log[-1] == ("grip", False)
+
+
+def test_step_within_one_band_never_turns_mid_carry():
+    t = _task()
+    t.io.pitch = FWD
+    fold_node.FoldTask.pick_place(t, np.array([0.0, -0.30]), np.array([0.25, -0.30]), "5/7 hem corner")
+    turns = [e for e in t.io.log if e[0] == "turn"]
+    assert turns == [("turn", DOWN, pytest.approx(0.98 - RISE))]  # set_pitch at the top, before the grasp
+    assert t.io.log.index(turns[0]) < t.io.log.index(("grip", True))

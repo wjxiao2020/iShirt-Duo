@@ -18,7 +18,8 @@ Tree:
     CalibrateGripper         empty close -> finger position for the grasp check
     Retry(MeasureTable)      head depth image -> table height + near edge (fold.table)
     AlignToTable
-    TouchDown                low surfaces: lower the arm until it stops -> lowest lift / grasp height
+    CalibrateReach           reach_pitch: gantry offset of the forward-pitched wrist (reaches further out)
+    TouchDown                low surfaces: lower the arm until it stops -> lowest lift / grasp height, per wrist pitch
     Retry(Perceive)          two head looks -> fused table-plane mask -> landmarks
     Plan                     landmarks -> 7 pick-place steps over 5 fold lines
     Folds (sequence)
@@ -127,7 +128,9 @@ class StretchIO:
         self._js: JointState | None = None
         self._js_wall = 0.0
         self._odom: Odometry | None = None
-        self.off = None
+        self.pitch = PITCH_DOWN  # wrist pitch the gantry moves use (set_pitch)
+        self.offs: dict[float, np.ndarray] = {}  # wrist pitch -> gantry offset (calibrate)
+        self.lift_min: dict[float, float] = {}  # wrist pitch -> lowest lift found by touch_down
         self._img: Image | None = None
         self._info: CameraInfo | None = None
         self._depth: Image | None = None
@@ -476,33 +479,66 @@ class StretchIO:
                 return
             self.move_base_by(d)
 
-    # Gantry model: with the wrist pitched down, grasp centre (base frame) =
-    #   off + (0, -extension, lift).  `off` is measured from TF, not hard-coded.
+    # Gantry model: at a fixed wrist pitch (yaw 0), grasp centre (base frame) =
+    #   offs[pitch] + (0, -extension, lift).  Each offset is measured from TF, not hard-coded.
+    # Pointing down reaches 0.12-0.64 m out from the base centre on stretch-se3-3134; a forward
+    # pitch (reach_pitch) moves the whole window out (-1.05: 0.25-0.77 m).
     def _base_frame(self, p):
         R, t = self.lookup(self.plan_frame, self.base_frame)
         return R.T @ (np.asarray(p, float) - t)
 
     def calibrate(self):
+        """Measure the gantry offset at the current wrist pitch (self.pitch)."""
         pitch, yaw = self.joint("joint_wrist_pitch"), self.joint("joint_wrist_yaw")
-        if abs(pitch - PITCH_DOWN) > 0.05 or abs(yaw) > 0.05:
-            raise MotionError(f"cannot calibrate gantry: wrist not pointing down (pitch {pitch:.2f}, yaw {yaw:.2f})")
+        if abs(pitch - self.pitch) > 0.05 or abs(yaw) > 0.05:
+            raise MotionError(f"cannot calibrate gantry: wrist at pitch {pitch:.2f}, yaw {yaw:.2f} "
+                              f"(expected pitch {self.pitch:.2f}, yaw 0)")
         gc_b = self._base_frame(self.grasp_point())
-        self.off = gc_b - np.array([0.0, -self.joint("wrist_extension"), self.joint("joint_lift")])
-        return self.off
+        off = gc_b - np.array([0.0, -self.joint("wrist_extension"), self.joint("joint_lift")])
+        self.offs[self.pitch] = off
+        return off
 
-    def ik(self, p):
-        """Plan-frame point -> (base forward move, extension, lift) for a top-down grasp."""
-        if getattr(self, "off", None) is None:
+    def set_pitch(self, pitch):
+        """Wrist pitch for the gantry moves that follow, turned with the lift at the top (nothing
+        under the gripper can be hit)."""
+        if self.pitch == pitch and abs(self.joint("joint_wrist_pitch") - pitch) < 0.05:
+            return
+        self._raise_clear()
+        self.turn_wrist(pitch)
+
+    def turn_wrist(self, pitch):
+        """Turn the wrist to `pitch` where it is and measure the gantry offset there. The caller
+        keeps the gripper clear of the surface: from pointing down to -1.05 the grasp centre moves
+        ~13 cm out and ~12 cm up, and back again the other way."""
+        self.send({"joint_wrist_pitch": pitch, "joint_wrist_yaw": 0.0, "joint_wrist_roll": 0.0}, duration=1.5)
+        self.pitch = pitch
+        self.calibrate()
+        self.ev("wrist_pitch", pitch=pitch, off=self.offs[pitch])
+
+    def ik(self, p, pitch=None):
+        """Plan-frame point -> (base forward move, extension, lift) for the gripper at `pitch`
+        (default: the current one)."""
+        pitch = self.pitch if pitch is None else pitch
+        if pitch not in self.offs:
+            if pitch != PITCH_DOWN:
+                raise MotionError(f"no gantry offset measured at wrist pitch {pitch:.2f}")
             self.work_pose()
+        off = self.offs[pitch]
         pb = self._base_frame(p)
-        return pb[0] - self.off[0], self.off[1] - pb[1], pb[2] - self.off[2]
+        return pb[0] - off[0], off[1] - pb[1], pb[2] - off[2]
 
-    def reachable(self, p, margin=0.0):
-        _, ext, lift = self.ik(p)
-        return (-margin <= ext <= self.ext_max + margin) and (self.lift_range[0] <= lift <= self.lift_range[1])
+    def lift_lo(self, pitch=None):
+        """Lowest lift allowed at this wrist pitch: lift_range, raised by what touch_down found."""
+        pitch = self.pitch if pitch is None else pitch
+        return max(self.lift_range[0], self.lift_min.get(pitch, self.lift_range[0]))
+
+    def reachable(self, p, margin=0.0, pitch=None):
+        _, ext, lift = self.ik(p, pitch)
+        return (-margin <= ext <= self.ext_max + margin) and (self.lift_lo(pitch) <= lift <= self.lift_range[1])
 
     def move_to(self, p, order="auto", tol=0.004, max_corrections=4):
-        """Top-down gantry move of link_grasp_center to p (plan frame), closed loop on TF.
+        """Gantry move of link_grasp_center to p (plan frame) at the current wrist pitch, closed
+        loop on TF.
 
         Base drive -> x (base heading), arm extension -> -y (base frame), lift -> z.
         Explicit waypoints: going up = lift first, then translate; going down = translate,
@@ -510,10 +546,12 @@ class StretchIO:
         """
         p = np.asarray(p, float)
         dx, ext, lift = self.ik(p)
-        if not (-0.01 <= ext <= self.ext_max + 0.01) or not (self.lift_range[0] - 0.01 <= lift <= self.lift_range[1] + 0.01):
-            raise Unreachable(f"target {np.round(p, 3)} needs extension {ext:.3f} / lift {lift:.3f}")
-        ext, lift = float(np.clip(ext, 0.0, self.ext_max)), float(np.clip(lift, *self.lift_range))
-        arm = {"wrist_extension": ext, "joint_wrist_pitch": PITCH_DOWN, "joint_wrist_yaw": 0.0, "joint_wrist_roll": 0.0}
+        lo, hi = self.lift_lo(), self.lift_range[1]
+        if not (-0.01 <= ext <= self.ext_max + 0.01) or not (lo - 0.01 <= lift <= hi + 0.01):
+            raise Unreachable(f"target {np.round(p, 3)} needs extension {ext:.3f} / lift {lift:.3f}"
+                              f" at wrist pitch {self.pitch:.2f}")
+        ext, lift = float(np.clip(ext, 0.0, self.ext_max)), float(np.clip(lift, lo, hi))
+        arm = {"wrist_extension": ext, "joint_wrist_pitch": self.pitch, "joint_wrist_yaw": 0.0, "joint_wrist_roll": 0.0}
         dur = 1.0 + 2.0 * float(np.linalg.norm(p - self.grasp_point()))
         going_up = lift > self.joint("joint_lift") + 0.005
         if order == "together":
@@ -534,7 +572,7 @@ class StretchIO:
             self.calibrate()
             dx, ext, lift = self.ik(p)
             self.send({"wrist_extension": float(np.clip(ext, 0.0, self.ext_max)),
-                       "joint_lift": float(np.clip(lift, *self.lift_range))}, duration=1.0)
+                       "joint_lift": float(np.clip(lift, lo, hi))}, duration=1.0)
             self.move_base_by(dx)
         return float(np.linalg.norm(p - self.grasp_point()))
 
@@ -551,9 +589,9 @@ class StretchIO:
             if abs(e) < tol:
                 return "reached"
             q = self.joint("joint_lift")
-            cmd = float(np.clip(q + e, *self.lift_range))
+            cmd = float(np.clip(q + e, self.lift_lo(), self.lift_range[1]))
             if abs(cmd - q) < 0.001:
-                self.log.info(f"lower_to z {z:.3f}: at the lift limit {self.lift_range[0]:.3f}, "
+                self.log.info(f"lower_to z {z:.3f}: at the lift limit {self.lift_lo():.3f}, "
                               f"grasp centre at z {z - e:.3f}")
                 return "limit"
             try:
@@ -568,16 +606,20 @@ class StretchIO:
                 return "contact"
         return "reached"
 
-    def touch_down(self, floor_z, start_above=0.04, step=0.004, max_below=0.04, clear=0.002):
-        """Find how low this robot's arm really goes here: from just above where the model puts
-        the floor, step the lift down until it stops (driver contact abort, or the lift not
-        following). Something at the foot of the mast (a bin, a clip), carpet pile, or an
-        uncalibrated URDF all move that point, and commanding below it trips the lift's contact
-        detection. Raises the lift's lower limit to just above the stop.
+    def touch_down(self, floor_z, pitch=PITCH_DOWN, start_above=0.04, step=0.004, max_below=0.04, clear=0.002):
+        """Find how low this robot's arm really goes here at this wrist pitch: from just above
+        where the model puts the floor, step the lift down until it stops (driver contact abort,
+        or the lift not following). Something at the foot of the mast (a bin, a tray), carpet
+        pile, or an uncalibrated URDF all move that point, and commanding below it trips the
+        lift's contact detection. Raises the lowest lift at this pitch (lift_lo) to just above
+        the stop. A forward-pitched gripper needs the lift ~12 cm lower for the same height, so
+        the carriage can stop on something at the foot of the mast that a wrist-down grasp clears.
 
-        Arm retracted, wrist down (work pose): keep the floor under the retracted gripper clear.
-        Returns a dict for the run log."""
+        Arm retracted: keep the floor under the retracted gripper clear (about 0.12 m out from the
+        base centre wrist down, 0.25 m at pitch -1.05). Returns a dict for the run log."""
         self.work_pose()
+        if pitch != PITCH_DOWN:
+            self.set_pitch(pitch)
         q0, z0 = self.joint("joint_lift"), float(self.grasp_point()[2])
         q_model = q0 - (z0 - floor_z)  # lift at which the URDF puts the grasp centre on the surface
         q = max(q_model + start_above, self.lift_range[0])
@@ -606,10 +648,10 @@ class StretchIO:
                 why = "blocked"  # stopped short with no error (a soft floor, or the sim)
         lift, z = self.joint("joint_lift"), float(self.grasp_point()[2])
         out = {"contact": why is not None, "stop": why, "lift": lift, "z": z, "model_lift": q_model,
-               "floor_z": floor_z, "steps": n, "xy": [float(v) for v in self.grasp_point()[:2]]}
+               "floor_z": floor_z, "steps": n, "xy": [float(v) for v in self.grasp_point()[:2]], "pitch": pitch}
         if why is not None:
-            self.lift_range = (max(self.lift_range[0], lift + clear), self.lift_range[1])
-            out["lift_min"] = self.lift_range[0]
+            self.lift_min[pitch] = max(self.lift_range[0], lift + clear)
+            out["lift_min"] = self.lift_min[pitch]
         self.work_pose()
         return out
 
@@ -691,6 +733,7 @@ class StretchIO:
         self._raise_clear()
         self.send({"joint_lift": 0.98, "joint_wrist_pitch": PITCH_DOWN, "joint_wrist_yaw": 0.0, "joint_wrist_roll": 0.0,
                    "joint_head_pan": -1.57, "joint_head_tilt": -0.9}, duration=1.5)
+        self.pitch = PITCH_DOWN
         self.calibrate()
 
 
@@ -754,9 +797,14 @@ class FoldTask:
         self.grasp_vision = p("grasp_vision")
         self.vision_radius, self.vision_min_area_cm2 = p("vision_radius"), p("vision_min_area_cm2")
         self.last_grasp_reason = None
-        # TouchDown: "auto" (low surfaces) | "always" | "never"; reach_z_min = lowest grasp-centre z found.
+        # TouchDown: "auto" (low surfaces) | "always" | "never"; reach_z_min = wrist pitch -> lowest
+        # grasp-centre z found.
         self.touch_down_mode, self.touch_down_clear = p("touch_down"), p("touch_down_clear")
-        self.reach_z_min = None
+        self.reach_z_min: dict[float, float] = {}
+        # Wrist pitches a step can use: pointing down, then reach_pitch for points beyond that
+        # reach (pitch_for). reach_pitch at PITCH_DOWN = wrist down only.
+        self.reach_pitch = p("reach_pitch")
+        self.pitches = [PITCH_DOWN] + ([self.reach_pitch] if abs(self.reach_pitch - PITCH_DOWN) > 0.05 else [])
         # (Not on/off: YAML reads those as booleans when passed with `ros2 run ... -p`.)
         for name, val, ok in (("grasp_vision", self.grasp_vision, ("require", "log", "none")),
                               ("touch_down", self.touch_down_mode, ("auto", "always", "never"))):
@@ -901,29 +949,46 @@ class FoldTask:
             self.log.warn("align: still off after two corrections; continuing")
         return True
 
+    def calibrate_reach(self):
+        """Measure the gantry offset at reach_pitch, so steps beyond the wrist-down reach can use
+        it (pitch_for). Nothing to do with reach_pitch off."""
+        io = self.io
+        for pitch in self.pitches[1:]:
+            io.set_pitch(pitch)
+            spans = {pp: (-io.offs[pp][1], -io.offs[pp][1] + io.ext_max) for pp in (PITCH_DOWN, pitch) if pp in io.offs}
+            self.ev("reach_offset", pitch=pitch, off=io.offs[pitch], spans=spans)
+            self.log.info("grasp centre reach out from the base centre: " + ", ".join(
+                f"pitch {pp:.2f}: {a:.3f}-{b:.3f} m" for pp, (a, b) in spans.items()))
+        io.work_pose()
+        return True
+
     def touch_down(self):
-        """On a low surface, find where the arm really stops (StretchIO.touch_down) so grasps aim
-        just above it instead of at the URDF's floor. Not finding a stop is fine (nothing under the
-        arm, the model is right); only a failed motion fails the step."""
+        """On a low surface, find where the arm really stops (StretchIO.touch_down) at each wrist
+        pitch in use, so grasps aim just above it instead of at the URDF's floor. Not finding a
+        stop is fine (nothing under the arm, the model is right); only a failed motion fails the step."""
         mode = self.touch_down_mode
         if mode == "never" or (mode == "auto" and self.table_z >= self.low_z):
             return True
-        r = self.io.touch_down(self.table_z, clear=self.touch_down_clear)
-        self.ev("touch_down", **r)
-        if not r["contact"]:
-            self.log.info(f"touch-down: no stop down to lift {r['lift']:.3f} ({r['model_lift'] - r['lift']:+.3f} m "
-                          "below the model's floor); lift limit unchanged")
-            return True
-        self.reach_z_min = r["z"] + self.touch_down_clear
-        self.log.warn(f"touch-down ({r['stop']}): arm stops at lift {r['lift']:.3f}, {r['lift'] - r['model_lift']:+.3f} m "
-                      f"from where the model puts the surface; grasp centre there at z {r['z']:.3f}. Lowest lift now "
-                      f"{r['lift_min']:.3f}, grasps no lower than z {self.reach_z_min:.3f}")
+        for pitch in self.pitches:
+            r = self.io.touch_down(self.table_z, pitch=pitch, clear=self.touch_down_clear)
+            self.ev("touch_down", **r)
+            if not r["contact"]:
+                self.log.info(f"touch-down at pitch {pitch:.2f}: no stop down to lift {r['lift']:.3f} "
+                              f"({r['model_lift'] - r['lift']:+.3f} m below the model's floor); lift limit unchanged")
+                continue
+            self.reach_z_min[pitch] = r["z"] + self.touch_down_clear
+            self.log.warn(f"touch-down at pitch {pitch:.2f} ({r['stop']}): arm stops at lift {r['lift']:.3f}, "
+                          f"{r['lift'] - r['model_lift']:+.3f} m from where the model puts the surface; grasp centre "
+                          f"there at z {r['z']:.3f}. Lowest lift now {r['lift_min']:.3f}, grasps no lower than "
+                          f"z {self.reach_z_min[pitch]:.3f}")
         return True
 
-    def grasp_z(self, n_grasp):
-        """Grasp-centre height for a pinch through n_grasp layers, never below what TouchDown found."""
+    def grasp_z(self, n_grasp, pitch=PITCH_DOWN):
+        """Grasp-centre height for a pinch through n_grasp layers, never below what TouchDown found
+        at this wrist pitch."""
         z = self.table_z + 0.004 + (n_grasp - 1) * self.layer_t + self.grasp_dz
-        return z if self.reach_z_min is None else max(z, self.reach_z_min)
+        z_min = self.reach_z_min.get(pitch)
+        return z if z_min is None else max(z, z_min)
 
     def holding(self, label=""):
         """Post-lift grasp check, after closing at the surface and lifting grasp_check_lift.
@@ -1142,15 +1207,41 @@ class FoldTask:
         folds = [self.folds[i] for i in self.folds_done] + ([self.folds[extra_fold]] if extra_fold is not None else [])
         return G.apply_folds(self.flat_pts, folds)
 
+    def _reaches(self, xy, pitch):
+        """Can the gripper at this wrist pitch get 3 cm above the surface at xy?"""
+        z = max(self.table_z, self.reach_z_min.get(pitch, self.table_z)) + 0.03
+        return self.io.reachable(np.r_[xy, z], margin=0.01, pitch=pitch)
+
+    def pitch_for(self, *xys):
+        """First wrist pitch (pointing down, then reach_pitch) that reaches all of these points; None if none does."""
+        for pitch in self.pitches:
+            if all(self._reaches(xy, pitch) for xy in xys):
+                return pitch
+        return None
+
+    def step_pitches(self, grasp_xy, target_xy):
+        """(grasp pitch, place pitch) for one pick-place, or None if a point is out of reach.
+        One pitch for both when one reaches both. Each pitch covers a band as deep as the arm's
+        travel (0.52 m), and a fold across the whole shirt (hem up to the shoulders) is deeper
+        than that: then the wrist turns in the air during the carry (pick_place)."""
+        both = self.pitch_for(grasp_xy, target_xy)
+        if both is not None:
+            return both, both
+        g, t = self.pitch_for(grasp_xy), self.pitch_for(target_xy)
+        return None if g is None or t is None else (g, t)
+
     def check_reach(self, k):
         st = self.steps[k]
         tgt = G.target_for(st["grasp"], self.folds[st["fold"]])
-        z = max(self.table_z, self.reach_z_min if self.reach_z_min is not None else self.table_z) + 0.03
+        if self.step_pitches(st["grasp"], tgt) is not None:
+            return True
         for name, xy in (("grasp", st["grasp"]), ("place", tgt)):
-            if not self.io.reachable(np.r_[xy, z], margin=0.01):
-                self.log.error(f"{st['label']}: {name} point {np.round(xy, 3)} unreachable")
-                return False
-        return True
+            if self.pitch_for(xy) is None:
+                self.log.error(f"{st['label']}: {name} point {np.round(xy, 3)} unreachable at wrist pitch "
+                               + " or ".join(f"{p_:.2f}" for p_ in self.pitches))
+        return False
+
+    PITCH_TURN_Z = 0.20  # m above the surface: lowest grasp-centre height for turning the wrist mid-carry
 
     def pick_place(self, grasp_xy, target_xy, label, kind="step", low=False):
         """low=True grasps at single-layer height whatever the fold model predicts (used on the
@@ -1164,9 +1255,14 @@ class FoldTask:
             self.log.info(f"{label}: already in place, skip")
             return True
         goal = target_xy + self.overshoot * travel / dist
+        pitches = self.step_pitches(grasp_xy, target_xy)
+        if pitches is None:
+            raise Unreachable(f"{label}: grasp {np.round(grasp_xy, 3)} or place {np.round(target_xy, 3)} "
+                              "out of reach at every wrist pitch")
+        pitch, place_pitch = pitches
         n_grasp = 1 if low else max(1, G.layers_at(cloud, grasp_xy, cell))
         n_goal = G.layers_at(cloud, goal, cell, r=0.03)
-        z_grasp = self.grasp_z(n_grasp)
+        z_grasp = self.grasp_z(n_grasp, pitch)
         stack_top = self.table_z + (0.004 + (n_goal - 1) * self.layer_t if n_goal >= 1 else 0.0)
         place_z = max(self.table_z + self.place_height, stack_top + 0.012)
         hover = self.table_z + 0.10
@@ -1175,7 +1271,22 @@ class FoldTask:
                       f"({dist*100:.0f} cm, stack {n_goal}), place z {place_z - self.table_z:.3f}")
         io = self.io
         self.ev("pick_place", step=label, step_kind=kind, grasp=grasp_xy, target=target_xy, goal=goal, n_grasp=n_grasp,
-                n_goal=n_goal, z_grasp=z_grasp, place_z=place_z, traj=self.traj, low=low)
+                n_goal=n_goal, z_grasp=z_grasp, place_z=place_z, traj=self.traj, low=low, pitch=pitch,
+                place_pitch=place_pitch)
+        if (pitch, place_pitch) != (PITCH_DOWN, PITCH_DOWN):
+            self.log.info(f"{label}: wrist pitch {pitch:.2f}" + (f", turning to {place_pitch:.2f} during the carry"
+                                                                 if place_pitch != pitch else ""))
+
+        def carry(p, last=False, **kw):
+            # Turn to the place pitch at the first waypoint it reaches (at the latest before the
+            # place point), high enough that the turn (grasp centre ~12 cm down when going back to
+            # pointing down) clears the surface.
+            if io.pitch != place_pitch and (last or self._reaches(p[:2], place_pitch)):
+                io.lower_to(max(float(io.grasp_point()[2]), self.table_z + self.PITCH_TURN_Z))
+                io.turn_wrist(place_pitch)
+            io.move_to(p, **kw)
+
+        io.set_pitch(pitch)
         io.hold_heading()
         io.move_to(np.r_[grasp_xy, hover], tol=0.003)
         descent = io.lower_to(z_grasp, allow_contact=True)
@@ -1210,15 +1321,15 @@ class FoldTask:
                     # way down, so the flap stays above the ideal path. "together" sends arm+lift
                     # and then drives the base, which on side folds (carried in x by the base)
                     # lowers the flap first and drags it.
-                    io.move_to(np.r_[grasp_xy + s_ * (goal - grasp_xy), max(z_, place_z)], order="auto",
-                               max_corrections=3 if i == n else 0)
+                    carry(np.r_[grasp_xy + s_ * (goal - grasp_xy), max(z_, place_z)], last=i == n, order="auto",
+                          max_corrections=3 if i == n else 0)
             else:
-                io.move_to(np.r_[grasp_xy + 0.15 * (goal - grasp_xy), lift_h], order="together", max_corrections=1)
-                io.move_to(np.r_[grasp_xy + 0.5 * (goal - grasp_xy), lift_h], order="together", max_corrections=1)
+                carry(np.r_[grasp_xy + 0.15 * (goal - grasp_xy), lift_h], order="together", max_corrections=1)
+                carry(np.r_[grasp_xy + 0.5 * (goal - grasp_xy), lift_h], order="together", max_corrections=1)
                 # "auto" (not "together"): reach the place point at carry height, then lower. "together"
                 # dropped the lift to place height at the half-way point and only then drove the base,
                 # dragging the flap flat across the cloth on side folds (towel fold 1, shirt sleeves).
-                io.move_to(np.r_[goal, place_z + 0.03], order="auto", max_corrections=3)
+                carry(np.r_[goal, place_z + 0.03], last=True, order="auto", max_corrections=3)
             io.lower_to(place_z, allow_contact=True)
         finally:
             io.gripper(False)  # always let go, even on a motion error
@@ -1427,6 +1538,7 @@ def build_tree(task: FoldTask, io: StretchIO, logger):
         J("CalibrateGripper", task.calibrate_gripper),
         R("RetryMeasureTable", J("MeasureTable", task.measure_table), num_failures=2),
         J("AlignToTable", task.align_to_table),
+        J("CalibrateReach", task.calibrate_reach),
         J("TouchDown", task.touch_down),
         R("RetryPerceive", J("Perceive", task.perceive), num_failures=2),
         J("Plan", task.plan),
@@ -1458,6 +1570,9 @@ class FoldNode(Node):
         dp("table_look", [0.0, -1.57, -1.1])  # base_x, head pan, head tilt for the measurement
         dp("table_z_limits", [0.45, 1.0])  # reject measurements outside (m)
         dp("arm_extension_max", 0.52)
+        # Wrist pitch (rad) for steps whose grasp or place point the wrist-down gripper cannot
+        # reach; -1.57 (pointing down) = off.
+        dp("reach_pitch", PITCH_DOWN)
         dp("lift_range", [0.1, 1.09])
         dp("gripper_joint", "joint_gripper_finger_left")
         dp("gripper_open", 0.5)
