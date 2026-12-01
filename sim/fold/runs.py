@@ -19,8 +19,18 @@ FIT_LANDMARKS = ("hem_left", "hem_right", "shoulder_left", "shoulder_right",
 
 
 def load_run_landmarks(run_dir) -> dict[str, np.ndarray]:
-    """Landmarks the fold node detected at the start of a run (plan frame, metres)."""
-    plan = json.loads((pathlib.Path(run_dir) / "plan.json").read_text())
+    """Landmarks the fold node detected at the start of a run (plan frame at the start, metres).
+    From the first accepted "perceive" event: plan.json holds the landmarks at the end of the
+    run, which after a Reposition (fold_style:=triangle) are in the side-stance frame."""
+    run = pathlib.Path(run_dir)
+    ev = run / "events.jsonl"
+    if ev.exists():
+        for line in ev.read_text().splitlines():
+            if '"perceive"' in line:
+                e = json.loads(line)
+                if e.get("kind") == "perceive" and e.get("landmarks"):
+                    return {k: np.asarray(v, float) for k, v in e["landmarks"].items()}
+    plan = json.loads((run / "plan.json").read_text())
     return {k: np.asarray(v, float) for k, v in plan["landmarks"].items()}
 
 

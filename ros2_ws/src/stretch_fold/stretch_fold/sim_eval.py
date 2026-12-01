@@ -4,6 +4,11 @@ Pairs the k-th executed pick-place in plan.json with the sim driver's k-th gripp
 (cloth_XX.npy), builds the ideal by reflecting the true flat shirt across the node's fold lines
 (same as sim/stage3_shirt_fold.py), and reports per-step and final footprint IoU.
 
+Frames: the cloth dumps are in the sim world (= odom). plan.json is in the plan frame at the end
+of the run, which after a Reposition (fold_style:=triangle) is anchored at the side stance; the
+"reanchor" events give each plan frame's origin in odom, so the fold lines go back through the last
+one and the detected landmarks (first "perceive" event) through the first.
+
     ros2 run stretch_fold sim_eval [run_dir]      (default sim/out/ros/latest)
 """
 
@@ -22,11 +27,29 @@ ROOT = use_fold_lib()
 from fold import metrics  # noqa: E402
 
 
+def to_odom(xy, origin):
+    """Plan-frame points -> odom, for a plan frame whose origin is the base pose (x, y, yaw) in odom
+    (the inverse of geometry.to_frame)."""
+    if origin is None:
+        return np.asarray(xy, float)
+    x0, y0, yaw = origin
+    c, s = np.cos(yaw), np.sin(yaw)
+    return np.asarray(xy, float) @ np.array([[c, s], [-s, c]]) + np.array([x0, y0])
+
+
+def _events(run):
+    p = run / "events.jsonl"
+    return [json.loads(line) for line in p.read_text().splitlines() if line.strip()] if p.exists() else []
+
+
 def evaluate(run: pathlib.Path) -> dict:
     plan = json.loads((run / "plan.json").read_text())
+    events = _events(run)
+    anchors = [e["origin_in_odom"] for e in events if e.get("kind") == "reanchor"]
+    start, end = (anchors[0], anchors[-1]) if anchors else (None, None)
     tris = np.load(run / "tris.npy")
     xy0 = np.load(run / "cloth_00.npy")[:, :2]
-    folds = [(np.array(a), np.array(b), np.array(f)) for a, b, f in plan["folds"]]
+    folds = [tuple(to_odom(np.array(p, float)[None], end)[0] for p in fold) for fold in plan["folds"]]
     steps = plan["steps"]
     flat_area = metrics.area(metrics.footprint(xy0, tris))
     # Ideal after each fold, applied in plan order.
@@ -69,7 +92,10 @@ def evaluate(run: pathlib.Path) -> dict:
     for side in ("left", "right"):  # the detector reports one sleeve-end point per sleeve
         if f"sleeve_{side}_high" in truth:
             truth[f"sleeve_{side}_end"] = 0.5 * (truth[f"sleeve_{side}_high"] + truth[f"sleeve_{side}_low"])
-    det = {k: v for k, v in plan.get("landmarks", {}).items() if not (k.endswith("_high") or k.endswith("_low"))}
+    perceived = next((e["landmarks"] for e in events if e.get("kind") == "perceive" and e.get("landmarks")), None)
+    lm, origin = (perceived, start) if perceived else (plan.get("landmarks", {}), end)
+    det = {k: to_odom(np.array(v, float)[None], origin)[0] for k, v in lm.items()
+           if not (k.endswith("_high") or k.endswith("_low"))}
     err = {k: round(100 * float(np.linalg.norm(np.array(v) - truth[k])), 2) for k, v in det.items() if k in truth}
     if err:
         final["landmark_err_cm"] = err

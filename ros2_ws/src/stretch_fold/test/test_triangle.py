@@ -307,3 +307,10 @@ def test_unreachable_hem_corner_stops_instead_of_skipping():
     assert t.check_reach_or_skip(6) is True  # a later step that is not required still skips
     t.check_reach = lambda k: False
     assert t.check_reach_or_skip(6) is True and 6 in t.skipped_steps
+
+
+def test_sim_eval_maps_side_frame_back_to_odom():
+    from stretch_fold import sim_eval
+    pose = (-0.57, -0.79, 1.58)
+    p = np.array([[0.1, -0.3], [-0.4, -0.9]])
+    assert sim_eval.to_odom(G.to_frame(p, pose), pose) == pytest.approx(p)
