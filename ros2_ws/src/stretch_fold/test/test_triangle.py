@@ -148,6 +148,7 @@ def _task():
     t.side = G.side_stance(cloud, np.array([1.0, 0.0]), 0.25)
     t.observe = lambda purpose: G.raster(t._cloud(), GX, GY, RES)  # camera sees the model exactly
     t.last_obs = None
+    t.obs_folds = t.realigned_folds = 0
     t.pitches, io.offs, io.ext_max = [fold_node.PITCH_DOWN], {fold_node.PITCH_DOWN: [0.0, -0.12, -0.2]}, 0.75
     return t, io
 
@@ -216,6 +217,7 @@ def test_second_sleeve_grasp_follows_the_shirt_after_the_first_fold():
     shift = np.array([-0.035, 0.02])  # base slip / tug: the shirt now sits 3.5 cm to -x, 2 cm to +y
     t.observe = lambda purpose: G.raster(t._cloud() + shift, GX, GY, RES)
     seen = []
+    t.step_pitches = lambda g, tgt: (fold_node.PITCH_DOWN, fold_node.PITCH_DOWN)
     t.pick_place = lambda grasp, tgt, label, low=False: seen.append(np.asarray(grasp))
     assert t.do_step(1) is True
     assert seen[0] == pytest.approx(planned + shift, abs=0.012)
@@ -227,3 +229,29 @@ def test_second_sleeve_grasp_follows_the_shirt_after_the_first_fold():
     t.observe = lambda purpose: (_ for _ in ()).throw(AssertionError("no second look"))
     t.steps[2]["stance"] = "front"
     assert t.do_step(2) is True and t.realigned_folds == 2
+
+
+def test_reposition_lines_the_model_up_with_the_last_look_before_planning_the_move():
+    # Run 142757: the sleeve folds had pushed the shirt 7 cm away; the stale model's near edge
+    # set the drive line and the far hem corner ended 0.86 m out. Realign first, then plan.
+    t, io = _task()
+    shift = np.array([0.06, 0.0])  # shirt pushed +x, away from the side stance at -x
+    t.last_obs = G.raster(t._cloud() + shift, GX, GY, RES)
+    t.obs_folds = len(t.folds_done)
+    planned_x = G.side_stance(t._cloud(), np.array([1.0, 0.0]), 0.25)["pose"][0]
+    assert t.reposition() is True
+    assert t.side["reanchor_pose"][0] == pytest.approx(planned_x + 0.06, abs=0.012)
+
+
+def test_far_side_grasp_slides_toward_the_robot_into_reach():
+    t, _ = _task()
+    t.side["done"] = True
+    k = 3  # 4/8 Right hem corner, from the side stance
+    g0 = np.array(t.steps[k]["grasp"], float)
+    t.step_pitches = lambda g, tgt: (fold_node.PITCH_DOWN,) * 2 if -min(g[1], tgt[1]) <= -g0[1] - 0.035 else None
+    g = t.slide_into_reach(k, g0)
+    assert g is not None and g[1] - g0[1] == pytest.approx(0.04, abs=1e-9) and g[0] == g0[0]
+    t.step_pitches = lambda g, tgt: None
+    assert t.slide_into_reach(k, g0) is None
+    t.steps[0]["stance"] = "front"
+    assert t.slide_into_reach(0, t.steps[0]["grasp"]) is None  # sleeves never slide

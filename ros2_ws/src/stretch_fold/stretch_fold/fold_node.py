@@ -1541,10 +1541,40 @@ class FoldTask:
         g, t = self.pitch_for(grasp_xy), self.pitch_for(target_xy)
         return None if g is None or t is None else (g, t)
 
+    SLIDE_MAX = 0.06  # m: how far a side-stance grasp may slide toward the robot to come within reach
+    SLIDE_STEP = 0.01
+    SLIDE_KEEP = 0.04  # m: ... staying at least this far from the fold line (on the flap)
+
+    def slide_into_reach(self, k, grasp):
+        """A side-stance step whose grasp or place point is just past the arm's reach (the far hem
+        corner and third): the nearest point on the same flap, up to SLIDE_MAX toward the robot
+        (+y, the base's drive line), that is in reach. The fold line stays put, so the flap still
+        folds there; only its last few cm trail. None if there is none (or not a side step)."""
+        st = self.steps[k]
+        if st.get("stance") != "side":
+            return None
+        a, b, side_pt = (np.asarray(p, float) for p in self.folds[st["fold"]])
+        d = (b - a) / np.linalg.norm(b - a)
+        n = np.array([-d[1], d[0]])
+        s = np.sign((side_pt - a) @ n)
+        grasp = np.asarray(grasp, float)
+        for i in range(1, int(round(self.SLIDE_MAX / self.SLIDE_STEP)) + 1):
+            g = grasp + np.array([0.0, i * self.SLIDE_STEP])
+            if s * ((g - a) @ n) < self.SLIDE_KEEP:
+                return None  # slid off the flap
+            if self.step_pitches(g, G.target_for(g, self.folds[st["fold"]])) is not None:
+                return g
+        return None
+
     def check_reach(self, k):
         st = self.steps[k]
         tgt = G.target_for(st["grasp"], self.folds[st["fold"]])
         if self.step_pitches(st["grasp"], tgt) is not None:
+            return True
+        slid = self.slide_into_reach(k, st["grasp"])
+        if slid is not None:
+            self.log.info(f"{st['label']}: out of reach as planned; grasping "
+                          f"{100 * np.linalg.norm(slid - np.asarray(st['grasp'], float)):.0f} cm nearer the robot instead")
             return True
         for name, xy in (("grasp", st["grasp"]), ("place", tgt)):
             if self.pitch_for(xy) is None:
@@ -1588,6 +1618,12 @@ class FoldTask:
         if self.side is None or self.side.get("done"):
             return True
         io = self.io
+        # First line the model up with the last look (Verify's, after the last front fold): the
+        # sleeve folds push the shirt away from the robot (3 cm by step 2 in run 142757). Without
+        # this the stale model's near edge set the drive line, and the robot stood 7 cm too far
+        # out: the far hem corner and third (steps 4, 7) ended 0.86 m away, past the arm's reach.
+        if self.last_obs is not None and self.last_obs.any() and self.realigned_folds != len(self.folds_done):
+            self.realign(self.last_obs, "reposition: before the move")
         # Plan the move around the cloth the camera saw last as well as the model: a sleeve that
         # did not fold (no grasp check) still lies where the base would turn and drive.
         cloud = self._cloud()
@@ -1860,6 +1896,13 @@ class FoldTask:
                     self.grasp_failures[-1]["snapped_cm"] = round(100 * float(np.linalg.norm(snapped - grasp)), 1)
                 grasp = snapped
         tgt = G.target_for(grasp, fold)
+        if self.step_pitches(grasp, tgt) is None:
+            slid = self.slide_into_reach(k, grasp)
+            if slid is not None:
+                self.ev("grasp_slid", step=st["label"], planned=grasp, slid=slid,
+                        cm=round(100 * float(np.linalg.norm(slid - grasp)), 1))
+                self.log.warn(f"{st['label']}: grasp slid {100 * np.linalg.norm(slid - grasp):.0f} cm toward the robot to be in reach")
+                grasp, tgt = slid, G.target_for(slid, fold)
         self.ev("grasp_choice", step=st["label"], attempt=attempt, planned=st["grasp"], chosen=grasp, target=tgt,
                 low=post_lift_miss)
         if post_lift_miss:
