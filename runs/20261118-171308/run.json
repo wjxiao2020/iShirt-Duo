@@ -1,0 +1,120 @@
+{
+ "schema": 1,
+ "run_id": "20261118-171308",
+ "started": "2026-11-18T17:13:09-05:00",
+ "host": "stretch-se3-3061",
+ "git": {
+  "commit": "e74926b7c64a82ba3b5ef5114c399595ad4e39d6",
+  "branch": "sean-real-robot-towel-fold",
+  "dirty": false
+ },
+ "meta": {
+  "notes": "floor run 2: aimed looks, floor band, viewer",
+  "operator": "sean",
+  "shirt": "maroon striped towel",
+  "surface": "carpet floor"
+ },
+ "params": {
+  "abort_below_iou": 0.0,
+  "aim_looks": true,
+  "align_angle_tol_deg": 1.5,
+  "align_base": true,
+  "align_edge_max": 0.15,
+  "align_edge_target": 0.06,
+  "align_turn_clearance": 0.25,
+  "aligned_depth_topic": "/camera/aligned_depth_to_color/image_raw",
+  "arm_extension_max": 0.52,
+  "base_frame": "base_link",
+  "camera_info_topic": "/camera/color/camera_info",
+  "carry_waypoints": 6,
+  "cloth": "towel",
+  "depth_info_topic": "/camera/depth/camera_info",
+  "depth_topic": "/camera/depth/image_rect_raw",
+  "grasp_check": "gripper_pos",
+  "grasp_check_lift": 0.03,
+  "grasp_dz": 0.012,
+  "grasp_frame": "link_grasp_center",
+  "grasp_held_margin": 0.05,
+  "grasp_miss_m": 0.02,
+  "gripper_closed": -0.3,
+  "gripper_joint": "joint_gripper_finger_left",
+  "gripper_open": 0.5,
+  "head_looks": [
+   0.62,
+   -2.3,
+   -0.72,
+   -0.62,
+   -0.85,
+   -0.72
+  ],
+  "height_ratio": 1.0,
+  "image_topic": "/camera/color/image_raw",
+  "inspect_steps": [
+   3,
+   5
+  ],
+  "joint_states_topic": "/stretch/joint_states",
+  "layer_thickness": 0.002,
+  "lift_frac": 0.55,
+  "lift_range": [
+   0.1,
+   1.09
+  ],
+  "look_base_x": 0.62,
+  "look_base_x_low": 0.9,
+  "look_target": [
+   0.19,
+   -0.48
+  ],
+  "low_surface_z": 0.3,
+  "max_steps": 7,
+  "meta_notes": "floor run 2: aimed looks, floor band, viewer",
+  "meta_operator": "sean",
+  "meta_shirt": "maroon striped towel",
+  "meta_surface": "carpet floor",
+  "observe_every_step": true,
+  "odom_topic": "/odom",
+  "out_dir": "/home/foldteam/stretch_fold_runs/20261118-171308",
+  "overshoot": 0.02,
+  "place_height": 0.025,
+  "plan_frame": "odom",
+  "record": true,
+  "segment": "table_depth",
+  "table_look": [
+   0.0,
+   -1.57,
+   -1.1
+  ],
+  "table_source": "param",
+  "table_z": 0.0,
+  "table_z_limits": [
+   0.45,
+   1.0
+  ],
+  "traj": "flat",
+  "use_fixer": false,
+  "use_sim_time": false
+ },
+ "outcome": {
+  "status": "FAILURE",
+  "steps_planned": 4,
+  "pick_places": 0,
+  "folds_done": 0,
+  "grasp_failures": [
+   {
+    "step": "1/4 Left half over: near-left corner",
+    "dist_cm": 6.3
+   }
+  ],
+  "observed_iou_last": null,
+  "gripper_empty": -0.29139482709714015,
+  "table_z_used": 0.0,
+  "table_measured": null
+ },
+ "label": {
+  "success": null,
+  "notes": ""
+ },
+ "ended": "2026-11-18T17:14:50-05:00",
+ "wall_s": 101.2
+}

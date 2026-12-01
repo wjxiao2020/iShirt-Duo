@@ -1,0 +1,32 @@
+{"t": 0.011, "kind": "run_start"}
+{"t": 0.245, "kind": "bt", "node": "PositionMode", "phase": "start"}
+{"t": 0.267, "kind": "bt", "node": "PositionMode", "phase": "end", "result": "SUCCESS", "error": null}
+{"t": 0.446, "kind": "bt", "node": "CalibrateGripper", "phase": "start"}
+{"t": 2.245, "kind": "cmd", "joints": {"joint_gripper_finger_left": -0.3}, "duration": 0.8, "status": 4, "error_code": 0, "dt": 1.78}
+{"t": 6.378, "kind": "cmd", "joints": {"joint_gripper_finger_left": 0.5}, "duration": 0.8, "status": 4, "error_code": 0, "dt": 1.66}
+{"t": 7.135, "kind": "gripper_calibration", "empty": -0.27960641437007505, "margin": 0.05}
+{"t": 7.136, "kind": "bt", "node": "CalibrateGripper", "phase": "end", "result": "SUCCESS", "error": null}
+{"t": 7.245, "kind": "bt", "node": "MeasureTable", "phase": "start"}
+{"t": 7.246, "kind": "table_measurement", "source": "param", "z": 0.0}
+{"t": 7.246, "kind": "bt", "node": "MeasureTable", "phase": "end", "result": "SUCCESS", "error": null}
+{"t": 7.444, "kind": "bt", "node": "AlignToTable", "phase": "start"}
+{"t": 7.446, "kind": "align", "skipped": "no edge"}
+{"t": 7.446, "kind": "bt", "node": "AlignToTable", "phase": "end", "result": "SUCCESS", "error": null}
+{"t": 7.644, "kind": "bt", "node": "Perceive", "phase": "start"}
+{"t": 7.646, "kind": "looks", "looks": [[0.9, -2.5499395698675302, -0.9858101605727572], [-0.9, -0.6036219460814503, -0.9938774755535695]], "table_z": 0.0}
+{"t": 7.687, "kind": "cmd", "joints": {"joint_wrist_pitch": -1.57, "joint_wrist_yaw": 0.0}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 0.02}
+{"t": 9.095, "kind": "cmd", "joints": {"rotate_mobile_base": 0.18110206138200216}, "duration": 1.0, "status": 4, "error_code": 0, "dt": 1.03}
+{"t": 9.697, "kind": "cmd", "joints": {"rotate_mobile_base": 0.09012110430122115}, "duration": 1.0, "status": 4, "error_code": 0, "dt": 0.02}
+{"t": 16.56, "kind": "cmd", "joints": {"translate_mobile_base": 0.36077578510476166}, "duration": 1.8038789255238081, "status": 4, "error_code": 0, "dt": 4.27}
+{"t": 17.361, "kind": "cmd", "joints": {"rotate_mobile_base": 0.041849311409958546}, "duration": 1.0, "status": 4, "error_code": 0, "dt": 0.02}
+{"t": 22.86, "kind": "cmd", "joints": {"translate_mobile_base": 0.36077578510476166}, "duration": 1.8038789255238081, "status": 4, "error_code": 0, "dt": 4.22}
+{"t": 27.62, "kind": "cmd", "joints": {"translate_mobile_base": 0.36077578510476166}, "duration": 1.8038789255238081, "status": 4, "error_code": 0, "dt": 4.18}
+{"t": 38.224, "kind": "cmd", "joints": {"translate_mobile_base": 0.36077578510476166}, "duration": 1.8038789255238081, "status": 6, "error_code": -4, "dt": 10.03}
+{"t": 38.228, "kind": "base_timeout", "dx": 0.36077578510476166}
+{"t": 58.694, "kind": "cmd", "joints": {"translate_mobile_base": 0.2444737003574703}, "duration": 1.2223685017873513, "status": 6, "error_code": -1, "dt": 0.02}
+{"t": 58.696, "kind": "bt", "node": "Perceive", "phase": "end", "result": "FAILURE", "error": "MotionError: goal ended status=6 error_code=-1 'Cannot execute goals while in mode=runstopped' for ['translate_mobile_base']"}
+{"t": 59.045, "kind": "bt", "node": "Perceive", "phase": "start"}
+{"t": 59.053, "kind": "looks", "looks": [[0.9, -2.5499395698675302, -0.9858101605727572], [-0.9, -0.6036219460814503, -0.9938774755535695]], "table_z": 0.0}
+{"t": 59.096, "kind": "cmd", "joints": {"joint_lift": 0.98}, "duration": 2.0, "status": 6, "error_code": -1, "dt": 0.02}
+{"t": 59.097, "kind": "bt", "node": "Perceive", "phase": "end", "result": "FAILURE", "error": "MotionError: goal ended status=6 error_code=-1 'Cannot execute goals while in mode=runstopped' for ['joint_lift']"}
+{"t": 59.246, "kind": "run_end", "status": "FAILURE", "steps_planned": 0, "pick_places": 0, "folds_done": 0, "grasp_failures": [], "observed_iou_last": null, "gripper_empty": -0.27960641437007505, "table_z_used": 0.0, "table_measured": null}

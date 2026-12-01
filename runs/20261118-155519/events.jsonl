@@ -1,0 +1,29 @@
+{"t": 0.011, "kind": "run_start"}
+{"t": 0.241, "kind": "bt", "node": "PositionMode", "phase": "start"}
+{"t": 0.961, "kind": "bt", "node": "PositionMode", "phase": "end", "result": "SUCCESS", "error": null}
+{"t": 1.041, "kind": "bt", "node": "CalibrateGripper", "phase": "start"}
+{"t": 2.848, "kind": "cmd", "joints": {"joint_gripper_finger_left": -0.3}, "duration": 0.8, "status": 4, "error_code": 0, "dt": 1.79}
+{"t": 5.392, "kind": "cmd", "joints": {"joint_gripper_finger_left": 0.5}, "duration": 0.8, "status": 4, "error_code": 0, "dt": 1.77}
+{"t": 5.643, "kind": "gripper_calibration", "empty": -0.28973708155739664, "margin": 0.05}
+{"t": 5.643, "kind": "bt", "node": "CalibrateGripper", "phase": "end", "result": "SUCCESS", "error": null}
+{"t": 5.841, "kind": "bt", "node": "MeasureTable", "phase": "start"}
+{"t": 6.993, "kind": "cmd", "joints": {"joint_lift": 0.98}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 1.13}
+{"t": 7.586, "kind": "cmd", "joints": {"wrist_extension": 0.0, "joint_wrist_pitch": -1.57, "joint_wrist_yaw": 0.0}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 0.02}
+{"t": 9.289, "kind": "cmd", "joints": {"joint_wrist_pitch": 0.0, "joint_wrist_yaw": -1.0}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 1.23}
+{"t": 11.425, "kind": "cmd", "joints": {"joint_lift": 0.8, "joint_head_pan": -1.57, "joint_head_tilt": -1.1}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 1.86}
+{"t": 13.091, "kind": "table_measurement", "source": "depth", "estimate": {"z": 0.7333, "tilt_deg": 0.1722, "rms_mm": 3.2409, "n_inliers": 51255, "edge_y": -0.0589, "edge_angle_deg": 0.6209, "edge_span": 0.3819, "edge_rms_mm": 0.6926}, "problems": [], "configured_z": 0.74}
+{"t": 14.97, "kind": "cmd", "joints": {"joint_lift": 0.98}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 1.85}
+{"t": 17.12, "kind": "cmd", "joints": {"joint_lift": 0.98, "joint_wrist_pitch": -1.57, "joint_wrist_yaw": 0.0, "joint_wrist_roll": 0.0, "joint_head_pan": -1.57, "joint_head_tilt": -0.9}, "duration": 1.5, "status": 4, "error_code": 0, "dt": 1.16}
+{"t": 17.573, "kind": "bt", "node": "MeasureTable", "phase": "end", "result": "SUCCESS", "error": null}
+{"t": 17.641, "kind": "bt", "node": "Perceive", "phase": "start"}
+{"t": 17.682, "kind": "cmd", "joints": {"wrist_extension": 0.0, "joint_wrist_pitch": -1.57, "joint_wrist_yaw": 0.0}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 0.02}
+{"t": 24.756, "kind": "cmd", "joints": {"translate_mobile_base": 0.6200023015216886}, "duration": 3.1000115076084427, "status": 4, "error_code": 0, "dt": 6.8}
+{"t": 26.789, "kind": "cmd", "joints": {"joint_wrist_pitch": 0.0, "joint_wrist_yaw": 1.57}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 1.46}
+{"t": 29.026, "kind": "cmd", "joints": {"joint_lift": 0.8, "joint_head_pan": -2.3, "joint_head_tilt": -0.72}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 1.86}
+{"t": 30.227, "kind": "capture", "name": "cap001", "obs": 1, "look": 0, "purpose": "perceive"}
+{"t": 32.127, "kind": "cmd", "joints": {"joint_lift": 0.98}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 1.85}
+{"t": 34.223, "kind": "cmd", "joints": {"wrist_extension": 0.0, "joint_wrist_pitch": -1.57, "joint_wrist_yaw": 0.0}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 1.52}
+{"t": 44.698, "kind": "cmd", "joints": {"translate_mobile_base": -1.239938249926838}, "duration": 6.19969124963419, "status": 6, "error_code": -4, "dt": 10.0}
+{"t": 44.7, "kind": "bt", "node": "Perceive", "phase": "end", "result": "FAILURE", "error": "MotionError: goal ended status=6 error_code=-4 'Time to execute the current goal point = <trajectory_msgs.msg.JointTrajectoryPoint(positions=[-1.239938249926838], velocities=[], accelerations=[], effort=[], time_from_start=builtin_interfaces.msg.Duration(sec=6, nanosec=199691249))> exceeded the default_goal_timeout = 10.0' for ['translate_mobile_base']"}
+{"t": 45.042, "kind": "bt", "node": "Perceive", "phase": "start"}
+{"t": 45.085, "kind": "cmd", "joints": {"wrist_extension": 0.0, "joint_wrist_pitch": -1.57, "joint_wrist_yaw": 0.0}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 0.02}

@@ -1,0 +1,22 @@
+{"t": 0.009, "kind": "run_start"}
+{"t": 0.235, "kind": "bt", "node": "PositionMode", "phase": "start"}
+{"t": 1.01, "kind": "bt", "node": "PositionMode", "phase": "end", "result": "SUCCESS", "error": null}
+{"t": 1.035, "kind": "bt", "node": "CalibrateGripper", "phase": "start"}
+{"t": 2.851, "kind": "cmd", "joints": {"joint_gripper_finger_left": -0.3}, "duration": 0.8, "status": 4, "error_code": 0, "dt": 1.8}
+{"t": 5.451, "kind": "cmd", "joints": {"joint_gripper_finger_left": 0.5}, "duration": 0.8, "status": 4, "error_code": 0, "dt": 1.82}
+{"t": 5.707, "kind": "gripper_calibration", "empty": -0.28900030576195507, "margin": 0.05}
+{"t": 5.71, "kind": "bt", "node": "CalibrateGripper", "phase": "end", "result": "SUCCESS", "error": null}
+{"t": 5.835, "kind": "bt", "node": "MeasureTable", "phase": "start"}
+{"t": 5.882, "kind": "cmd", "joints": {"wrist_extension": 0.01, "joint_wrist_pitch": -1.57, "joint_wrist_yaw": 0.0}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 0.02}
+{"t": 7.737, "kind": "cmd", "joints": {"joint_wrist_pitch": 0.0, "joint_wrist_yaw": -0.8}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 1.17}
+{"t": 9.977, "kind": "cmd", "joints": {"joint_lift": 0.8, "joint_head_pan": -1.57, "joint_head_tilt": -1.1}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 1.87}
+{"t": 11.151, "kind": "table_measurement", "source": "depth", "estimate": {"z": 1.0309, "tilt_deg": 3.0102, "rms_mm": 2.0383, "n_inliers": 5104, "edge_y": null, "edge_angle_deg": null, "edge_span": null, "edge_rms_mm": null}, "problems": ["table height 1.031 m outside (0.45, 1.0)", "table tilted 3.0 deg (> 3.0); camera calibration or TF is off"], "configured_z": 0.74}
+{"t": 11.153, "kind": "bt", "node": "MeasureTable", "phase": "end", "result": "FAILURE", "error": null}
+{"t": 11.437, "kind": "bt", "node": "MeasureTable", "phase": "start"}
+{"t": 13.32, "kind": "cmd", "joints": {"joint_lift": 0.98}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 1.86}
+{"t": 15.113, "kind": "cmd", "joints": {"wrist_extension": 0.01, "joint_wrist_pitch": -1.57, "joint_wrist_yaw": 0.0}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 1.12}
+{"t": 16.578, "kind": "cmd", "joints": {"joint_wrist_pitch": 0.0, "joint_wrist_yaw": -0.8}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 1.09}
+{"t": 18.808, "kind": "cmd", "joints": {"joint_lift": 0.8, "joint_head_pan": -1.57, "joint_head_tilt": -1.1}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 1.86}
+{"t": 19.988, "kind": "table_measurement", "source": "depth", "estimate": {"z": 1.031, "tilt_deg": 2.9485, "rms_mm": 2.1332, "n_inliers": 5417, "edge_y": null, "edge_angle_deg": null, "edge_span": null, "edge_rms_mm": null}, "problems": ["table height 1.031 m outside (0.45, 1.0)"], "configured_z": 0.74}
+{"t": 19.99, "kind": "bt", "node": "MeasureTable", "phase": "end", "result": "FAILURE", "error": null}
+{"t": 20.038, "kind": "run_end", "status": "FAILURE", "steps_planned": 0, "pick_places": 0, "folds_done": 0, "grasp_failures": [], "observed_iou_last": null, "gripper_empty": -0.28900030576195507, "table_z_used": 0.74, "table_measured": null}

@@ -1,0 +1,16 @@
+{"t": 0.014, "kind": "run_start"}
+{"t": 0.25, "kind": "bt", "node": "PositionMode", "phase": "start"}
+{"t": 2.525, "kind": "bt", "node": "PositionMode", "phase": "end", "result": "SUCCESS", "error": null}
+{"t": 2.653, "kind": "bt", "node": "CalibrateGripper", "phase": "start"}
+{"t": 5.141, "kind": "cmd", "joints": {"joint_gripper_finger_left": -0.3}, "duration": 0.8, "status": 4, "error_code": 0, "dt": 2.47}
+{"t": 7.614, "kind": "cmd", "joints": {"joint_gripper_finger_left": 0.5}, "duration": 0.8, "status": 4, "error_code": 0, "dt": 1.7}
+{"t": 7.865, "kind": "gripper_calibration", "empty": -0.28900030576195507, "margin": 0.05}
+{"t": 7.865, "kind": "bt", "node": "CalibrateGripper", "phase": "end", "result": "SUCCESS", "error": null}
+{"t": 8.05, "kind": "bt", "node": "MeasureTable", "phase": "start"}
+{"t": 12.086, "kind": "cmd", "joints": {"joint_lift": 0.98}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 4.01}
+{"t": 13.165, "kind": "cmd", "joints": {"wrist_extension": 0.0, "joint_wrist_pitch": -1.57, "joint_wrist_yaw": 0.0}, "duration": 2.0, "status": 6, "error_code": 100, "dt": 0.41}
+{"t": 13.17, "kind": "bt", "node": "MeasureTable", "phase": "end", "result": "FAILURE", "error": "MotionError: goal ended status=6 error_code=100 'wrist_extension contact detected.' for ['wrist_extension', 'joint_wrist_pitch', 'joint_wrist_yaw']"}
+{"t": 13.45, "kind": "bt", "node": "MeasureTable", "phase": "start"}
+{"t": 13.492, "kind": "cmd", "joints": {"wrist_extension": 0.0, "joint_wrist_pitch": -1.57, "joint_wrist_yaw": 0.0}, "duration": 2.0, "status": 6, "error_code": 100, "dt": 0.02}
+{"t": 13.493, "kind": "bt", "node": "MeasureTable", "phase": "end", "result": "FAILURE", "error": "MotionError: goal ended status=6 error_code=100 'wrist_extension contact detected.' for ['wrist_extension', 'joint_wrist_pitch', 'joint_wrist_yaw']"}
+{"t": 13.66, "kind": "run_end", "status": "FAILURE", "steps_planned": 0, "pick_places": 0, "folds_done": 0, "grasp_failures": [], "observed_iou_last": null, "gripper_empty": -0.28900030576195507, "table_z_used": 0.74, "table_measured": null}

@@ -1,0 +1,16 @@
+{"t": 0.023, "kind": "run_start"}
+{"t": 0.252, "kind": "bt", "node": "PositionMode", "phase": "start"}
+{"t": 1.783, "kind": "bt", "node": "PositionMode", "phase": "end", "result": "SUCCESS", "error": null}
+{"t": 1.852, "kind": "bt", "node": "CalibrateGripper", "phase": "start"}
+{"t": 3.595, "kind": "cmd", "joints": {"joint_gripper_finger_left": -0.3}, "duration": 0.8, "status": 4, "error_code": 0, "dt": 1.72}
+{"t": 6.196, "kind": "cmd", "joints": {"joint_gripper_finger_left": 0.5}, "duration": 0.8, "status": 4, "error_code": 0, "dt": 1.83}
+{"t": 7.349, "kind": "gripper_calibration", "empty": -0.28918449971081545, "margin": 0.05}
+{"t": 7.35, "kind": "bt", "node": "CalibrateGripper", "phase": "end", "result": "SUCCESS", "error": null}
+{"t": 7.452, "kind": "bt", "node": "MeasureTable", "phase": "start"}
+{"t": 8.626, "kind": "cmd", "joints": {"joint_lift": 0.98}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 1.15}
+{"t": 11.044, "kind": "cmd", "joints": {"wrist_extension": 0.0, "joint_wrist_pitch": -1.57, "joint_wrist_yaw": 0.0}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 0.53}
+{"t": 12.404, "kind": "bt", "node": "MeasureTable", "phase": "end", "result": "FAILURE", "error": "LookupException: \"odom\" passed to lookupTransform argument target_frame does not exist. "}
+{"t": 12.66, "kind": "bt", "node": "MeasureTable", "phase": "start"}
+{"t": 12.723, "kind": "cmd", "joints": {"wrist_extension": 0.0, "joint_wrist_pitch": -1.57, "joint_wrist_yaw": 0.0}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 0.04}
+{"t": 13.985, "kind": "bt", "node": "MeasureTable", "phase": "end", "result": "FAILURE", "error": "LookupException: \"odom\" passed to lookupTransform argument target_frame does not exist. "}
+{"t": 14.054, "kind": "run_end", "status": "FAILURE", "steps_planned": 0, "pick_places": 0, "folds_done": 0, "grasp_failures": [], "observed_iou_last": null, "gripper_empty": -0.28918449971081545, "table_z_used": 0.74, "table_measured": null}
