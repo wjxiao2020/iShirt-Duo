@@ -94,7 +94,6 @@ driver): run `stretch_free_robot_process.py`, then home again.
 Two tmux windows that stay open all session.
 
 - [ ] Window 1: robot driver. Success: keeps running, no red errors.
-      `odom` starts where the driver launched: re-parking the robot means restarting this window.
 
 ```bash
 source ~/sean-fold/ros2_ws/install/setup.bash
@@ -172,7 +171,7 @@ git credential-cache exit
 | `CheckReach` fails | Shirt too far out: move it closer (hem ~0.25 m out) or add `skip_unreachable:=true`. |
 | Gripper pinches carpet or misses the cloth | Adjust `grasp_dz` in 3 mm steps: lower to bite deeper, higher if it drags the floor. |
 | `joint_lift contact detected` | Something under the arm: clear the floor under the retracted gripper and re-run. |
-| Robot was moved or re-parked | Restart window 1 (driver) before the next fold. |
+| Base drives or turns before the first look | Should not happen since `AnchorHere`: check the `anchor:` log line; restart window 1 (driver) as a fallback. |
 | Camera window errors or no images | Ctrl-C window 2 and relaunch; replug the head camera USB if it repeats. |
 
 ## 9. Failure log

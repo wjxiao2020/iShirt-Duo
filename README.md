@@ -110,8 +110,8 @@ ros2 launch stretch_fold fold_robot.launch.py shirt:="red tee S" operator:=<name
 The fold launch also starts the gripper camera (D405) for the grasp check. If you already run it
 yourself (`stretch_core d405_basic.launch.py`), add `gripper_camera:=false`.
 
-`broadcast_odom_tf:=True` is required: the fold node plans in the `odom` frame, which starts where
-the driver was launched, so restart the driver after re-parking. Quit any gamepad/teleop program
+`broadcast_odom_tf:=True` is required: the fold node plans in the `odom` frame, re-anchored at the
+robot's pose when the fold starts (`AnchorHere`), so re-parking between runs needs no driver restart. Quit any gamepad/teleop program
 first; only one process can drive the robot.
 
 **Towel:** `cloth:=towel` folds a square towel into quarters (left half over, then far half

@@ -15,6 +15,7 @@ Interfaces used (identical on the real robot, `stretch_driver` in position mode)
 Tree:
   FoldShirt (sequence)
     PositionMode
+    AnchorHere               plan from the robot's current pose (not the driver's start pose)
     CalibrateGripper         empty close -> finger position for the grasp check
     Retry(MeasureTable)      head depth image -> table height + near edge (fold.table)
     AlignToTable
@@ -394,6 +395,17 @@ class StretchIO:
         self.origin = (float(t[0]), float(t[1]), math.atan2(R[1, 0], R[0, 0]))
         self.ev("reanchor", origin_in_odom=list(self.origin))
         return self.origin
+
+    def anchor_here(self):
+        """Start of a run: plan from where the robot is parked now, not from where the driver was
+        launched. Without this, a robot moved between runs (driver left running) drives back to
+        the driver's start pose and heading before its first look, often across the cloth."""
+        R, t = self.lookup(self.plan_frame, self.base_frame)
+        yaw = math.degrees(math.atan2(R[1, 0], R[0, 0]))
+        self.log.info(f"anchor: planning from the current pose ({float(np.hypot(t[0], t[1])):.2f} m, "
+                      f"{yaw:+.0f} deg from where the driver started)")
+        self.reanchor()
+        return True
 
     def rotate_base(self, ang):
         """Rotate in place by ang (rad, + = counter-clockwise), in <= 0.8 rad goals."""
@@ -1547,6 +1559,7 @@ def build_tree(task: FoldTask, io: StretchIO, logger):
 
     root = S("FoldShirt", memory=True, children=[
         J("PositionMode", io.position_mode),
+        J("AnchorHere", io.anchor_here),
         J("CalibrateGripper", task.calibrate_gripper),
         R("RetryMeasureTable", J("MeasureTable", task.measure_table), num_failures=2),
         J("AlignToTable", task.align_to_table),
