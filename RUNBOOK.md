@@ -7,8 +7,10 @@ bottom. When a step fails, write it in the failure log (section 9) before you fi
 
 - [ ] Battery charged; charger unplugged (the cable snags when the base moves).
 - [ ] One person keeps the run-stop button in reach all session. Press it to freeze the motors, press again to release.
-- [ ] Floor clear on the arm side: about 1 m out from the arm side and 0.7 m along the base each way.
-- [ ] Shirt flat, hem toward the robot, hem ~0.20 m out from the base centre (just clear of the base), shoulders within 0.77 m.
+- [ ] Floor clear on the arm side: about 1 m out from the arm side and 0.7 m along the base each way,
+      plus ~0.6 m beyond the shirt's left end (the robot drives there after the sleeves).
+- [ ] Shirt flat, face up, collar toward the robot, collar edge ~0.20 m out from the base centre, sleeves
+      flat out to the sides. Classic fold (`fold_style:=classic`): hem toward the robot instead, hem ~0.20 m out.
       A colour that contrasts with the floor helps segmentation.
 
 ```
@@ -52,7 +54,7 @@ If `.bashrc` sources another `ros2_ws`, that's fine as long as you source yours 
 
 ```bash
 git clone https://github.com/wjxiao2020/iShirt-Duo.git ~/sean-fold
-cd ~/sean-fold && git checkout main && git log -1 --oneline
+cd ~/sean-fold && git checkout fold-v2 && git log -1 --oneline   # triangle fold branch; main = classic fold
 ```
 
 - [ ] Install dependencies and build. Success: `Summary: 1 package finished` (`rosdep` may ask for the sudo password).
@@ -125,9 +127,15 @@ Window 3. One launch = one run, recorded to `~/stretch_fold_runs/<timestamp>/`.
 ros2 launch stretch_fold fold_robot.launch.py shirt:="white tee" surface:="lab floor" operator:=sean notes:="runbook run 1"
 ```
 
-The defaults are the floor setup: `table_source:=param table_z:=0.0 look_mode:=front align_base:=false
-grasp_dz:=-0.005 touch_down:=never traj:=smooth grasp_check:=record grasp_check_lift:=0.10
-front_look_lift:=0.20 cloth:=shirt`. Pass any of them only to change it.
+The defaults are the floor setup and the triangle fold: `fold_style:=triangle table_source:=param
+table_z:=0.0 look_mode:=front align_base:=false grasp_dz:=-0.005 touch_down:=never traj:=smooth
+grasp_check:=none lay_height_ratio:=0.3 front_look_lift:=0.20 cloth:=shirt`. Pass any of them only to
+change it.
+
+The triangle fold: sleeves over from where the robot parks, then `Reposition` (the robot backs up past
+the shirt's left end, turns 90 degrees and drives alongside it; hand on the run-stop), a new look, and
+six folds from the side: hem corners to the centre, tip to the collar, letter fold, bottom to top. Flaps
+still bunching: lower `lay_height_ratio:=0.2`; flaps dragging the shirt: raise it to `0.5`.
 
 Stages print in order: `PositionMode`, `CalibrateGripper`, `MeasureTable` (uses the param on the
 floor), `CalibrateReach`, `TouchDown` (skipped), `Perceive`, `Plan`, then one block per fold step. Success: the
@@ -170,7 +178,8 @@ git credential-cache exit
 | `stretch_robot_home.py`: robot in use | `stretch_free_robot_process.py`, then home again. |
 | Fold launch waits forever at `PositionMode` | Driver not running or crashed: check window 1, restart it. |
 | `Perceive` fails or finds no shirt | Check `segment_obs*.jpg` in the run folder (red = cloth). Use a shirt that contrasts with the floor, smooth it, move it inside the reach band. |
-| `CheckReach` fails | Shirt too far out: move it closer (hem ~0.20 m out) or add `skip_unreachable:=true`. |
+| `CheckReach` / `Plan` fails, "out of reach" | Shirt too far out: move it closer (collar ~0.20 m out) or add `skip_unreachable:=true`. |
+| `Reposition` fails, "not enough room" | Cloth too close to the robot's path: move the shirt ~5 cm further out, or clear the floor at its left end. |
 | Gripper pinches carpet or misses the cloth | Adjust `grasp_dz` in 3 mm steps: lower to bite deeper, higher if it drags the floor. |
 | `joint_lift contact detected` | Something under the arm: clear the floor under the retracted gripper and re-run. |
 | Base drives or turns before the first look | Should not happen since `AnchorHere`: check the `anchor:` log line; restart window 1 (driver) as a fallback. |
