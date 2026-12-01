@@ -396,10 +396,28 @@ class StretchIO:
         self.ev("reanchor", origin_in_odom=list(self.origin))
         return self.origin
 
+    def wait_for_tf(self, timeout=20.0):
+        """Block until TF connects the plan frame to the base and the gripper. Right after start-up
+        the listener has not heard robot_state_publisher yet; with grasp_check:=none nothing else
+        filled that gap and CalibrateReach failed 3 s in ("link_grasp_center ... does not exist")."""
+        t0 = time.time()
+        for frame in (self.base_frame, self.grasp_frame):
+            while True:
+                try:
+                    self.lookup(self.plan_frame, frame, timeout=0.5)
+                    break
+                except Exception as e:  # noqa: BLE001  (tf2 raises several lookup/connectivity types)
+                    if time.time() - t0 > timeout:
+                        raise MotionError(f"no TF {self.plan_frame} -> {frame} after {timeout:.0f} s "
+                                          f"(driver running with broadcast_odom_tf:=True?): {e}") from e
+                    time.sleep(0.2)
+        self.log.info(f"TF ready after {time.time() - t0:.1f} s")
+
     def anchor_here(self):
         """Start of a run: plan from where the robot is parked now, not from where the driver was
         launched. Without this, a robot moved between runs (driver left running) drives back to
         the driver's start pose and heading before its first look, often across the cloth."""
+        self.wait_for_tf()
         R, t = self.lookup(self.plan_frame, self.base_frame)
         yaw = math.degrees(math.atan2(R[1, 0], R[0, 0]))
         self.log.info(f"anchor: planning from the current pose ({float(np.hypot(t[0], t[1])):.2f} m, "
