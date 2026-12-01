@@ -5,7 +5,9 @@ bottom. When a step fails, write it in the failure log (section 9) before you fi
 
 ## 1. Preflight (10 min)
 
-- [ ] Battery charged; charger unplugged (the cable snags when the base moves).
+- [ ] Battery charged. A low battery sags under load: lift goals time out and the run-stop trips on every
+      move (runs 144742-144947, 2026-12-01). For a long session, plug the charger in SUPPLY mode and route
+      the cable away from the base's path (it snags when the base moves); otherwise unplug it.
 - [ ] One person keeps the run-stop button in reach all session. Press it to freeze the motors, press again to release.
 - [ ] Floor clear on the arm side: about 1 m out from the arm side and 0.7 m along the base each way,
       plus ~0.6 m beyond the shirt's left end (the robot drives there after the sleeves).
@@ -76,7 +78,8 @@ ros2 pkg prefix stretch_fold
 
 Once per power-on, before starting the driver (the driver takes exclusive control of the robot).
 
-- [ ] System check. Success: no red lines in Actuators or Battery. Fix anything red before you go on.
+- [ ] System check. Success: no red lines in Actuators or Battery. Fix anything red before you go on;
+      a red or yellow battery line means charge first (or charger in SUPPLY mode), not "try one run".
 
 ```bash
 stretch_system_check.py
@@ -141,7 +144,9 @@ Stages print in order: `PositionMode`, `CalibrateGripper`, `MeasureTable` (uses 
 floor), `CalibrateReach`, `TouchDown` (skipped), `Perceive`, `Plan`, then one block per fold step. Success: the
 launch ends with the run status, then a `[push_runs]` line.
 
-Variants: towel `cloth:=towel`; the arm hides the cloth nearest the robot in the first look: `front_look_lift:=0.15` (default 0.20; raise it if the arm touches anything on the way down); thick carpet `table_z:=0.015`; steps out of reach `skip_unreachable:=true`. The carry after a grasp is one smooth glide (`traj:=smooth`); if it misbehaves, go back to the staged carry with `traj:=flat`. Grasps are checked and logged but never abort the fold (`grasp_check:=record`); `grasp_check:=gripper_pos` makes a miss re-perceive and retry.
+Variants: towel `cloth:=towel`; the arm hides the cloth nearest the robot in the first look: `front_look_lift:=0.15` (default 0.20; raise it if the arm touches anything on the way down); thick carpet `table_z:=0.015`; steps out of reach `skip_unreachable:=true` (the triangle fold's hem
+corners, steps 3-4, are never skipped: every later fold is laid on them, so the run stops and says how
+far to move the shirt). The carry after a grasp is one smooth glide (`traj:=smooth`); if it misbehaves, go back to the staged carry with `traj:=flat`. Grasps are checked and logged but never abort the fold (`grasp_check:=record`); `grasp_check:=gripper_pos` makes a miss re-perceive and retry.
 
 - [ ] Read the push line. `[push_runs] pushed`: done. `NOT pushed`: expected on a fresh clone without
       GitHub credentials. The run is safe on the robot; note it and keep going (section 7 pushes it).
@@ -179,6 +184,8 @@ git credential-cache exit
 | Fold launch waits forever at `PositionMode` | Driver not running or crashed: check window 1, restart it. |
 | `Perceive` fails or finds no shirt | Check `segment_obs*.jpg` in the run folder (red = cloth). Use a shirt that contrasts with the floor, smooth it, move it inside the reach band. |
 | `CheckReach` / `Plan` fails, "out of reach" | Shirt too far out: move it closer (collar ~0.20 m out) or add `skip_unreachable:=true`. |
+| "... out of reach and the later folds depend on it: stopping. move the shirt N cm toward the robot" | Move the shirt that far toward the robot and run again. |
+| Run-stop trips on every move, or `joint_lift` goals time out (`error_code=-4`) at `CalibrateReach` | Low battery (voltage sags under load). Charge, or plug the charger in SUPPLY mode, then `stretch_system_check.py` until the battery line is green. |
 | `Reposition` fails, "not enough room" | Cloth too close to the robot's path: move the shirt ~5 cm further out, or clear the floor at its left end. |
 | Gripper pinches carpet or misses the cloth | Adjust `grasp_dz` in 3 mm steps: lower to bite deeper, higher if it drags the floor. |
 | `joint_lift contact detected` | Something under the arm: clear the floor under the retracted gripper and re-run. |
