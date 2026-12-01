@@ -141,9 +141,10 @@ def layers_at(pts, p, cell_area, r=0.015):
 
 
 def raster(pts, grid_x, grid_y, res):
-    """Point cloud (N,2) -> bool grid with the same layout as birdseye()."""
-    nx = int(round((grid_x[1] - grid_x[0]) / res))
-    ny = int(round((grid_y[1] - grid_y[0]) / res))
+    """Point cloud (N,2) -> bool grid with the same layout as birdseye() (np.arange cell counts:
+    1.6 m / 0.003 m is 534 cells there, not round() = 533; run 141711 crashed comparing the two)."""
+    nx = len(np.arange(grid_x[0], grid_x[1], res))
+    ny = len(np.arange(grid_y[0], grid_y[1], res))
     g = np.zeros((ny, nx), bool)
     c = np.round((pts[:, 0] - grid_x[0]) / res).astype(int)
     r = np.round((pts[:, 1] - grid_y[0]) / res).astype(int)

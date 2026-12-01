@@ -89,6 +89,16 @@ def test_register_recovers_an_odometry_error():
     assert reg["iou_after"] > reg["iou_before"] + 0.2
 
 
+def test_raster_matches_the_birdseye_grid_size():
+    # The real grid: 1.6 m / 0.003 m. birdseye() uses np.arange (534 cells); raster() must too.
+    gx, gy, res = (-0.8, 0.8), (-1.2, 0.0), 0.003
+    shape = (len(np.arange(*gy, res)), len(np.arange(*gx, res)))
+    assert G.raster(np.zeros((1, 2)), gx, gy, res).shape == shape == (400, 534)
+    pts, _ = shirt_pts()
+    obs = G.raster(G.apply_rigid(pts, pts.mean(0), 0.02, 0.0, 0.0), gx, gy, res)
+    assert G.register(pts, obs, gx, gy, res)["dx"] == pytest.approx(0.02, abs=0.006)
+
+
 fold_node = pytest.importorskip("stretch_fold.fold_node")
 
 
@@ -192,3 +202,28 @@ def test_side_stance_moves_in_to_reach_a_wide_shirt():
     assert sp["far"] == pytest.approx(0.72, abs=1e-6) and sp["standoff"] < 0.25
     sp = G.side_stance(cloud, np.array([1.0, 0.0]), 0.25, max_far=0.60, min_standoff=0.21)
     assert sp["standoff"] == pytest.approx(0.21)  # never closer than the base allows
+
+
+def test_second_sleeve_grasp_follows_the_shirt_after_the_first_fold():
+    # Run 141120: the right sleeve's grasp, planned from the first look, landed a few cm off its
+    # corner. Before grasping after a fold, the model is lined up with a fresh look.
+    t, io = _task()
+    t.folds_done, t.side = [0], None
+    t.obs_folds = t.realigned_folds = 0
+    t.attempts, t.grasp_failures, t.skipped_steps, t.grasp_miss_m = {}, [], set(), 0.03
+    t.view = type("V", (), {})()
+    planned = np.array(t.steps[1]["grasp"], float)
+    shift = np.array([-0.035, 0.02])  # base slip / tug: the shirt now sits 3.5 cm to -x, 2 cm to +y
+    t.observe = lambda purpose: G.raster(t._cloud() + shift, GX, GY, RES)
+    seen = []
+    t.pick_place = lambda grasp, tgt, label, low=False: seen.append(np.asarray(grasp))
+    assert t.do_step(1) is True
+    assert seen[0] == pytest.approx(planned + shift, abs=0.012)
+    assert t.realigned_folds == 1
+    # Step 1 completed fold 1. Verify has already looked since (obs_folds): realign on that look,
+    # without another one.
+    assert t.folds_done == [0, 1]
+    t.obs_folds = 2
+    t.observe = lambda purpose: (_ for _ in ()).throw(AssertionError("no second look"))
+    t.steps[2]["stance"] = "front"
+    assert t.do_step(2) is True and t.realigned_folds == 2

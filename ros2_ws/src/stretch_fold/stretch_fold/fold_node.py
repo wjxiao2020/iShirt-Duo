@@ -937,6 +937,8 @@ class FoldTask:
         self.shirt_min_iou = p("shirt_min_iou")
         self.skip_unreachable = p("skip_unreachable")
         self.skipped_steps = set()  # step indices CheckReach skipped (skip_unreachable)
+        self.obs_folds = 0  # len(folds_done) when last_obs was taken
+        self.realigned_folds = 0  # len(folds_done) when the model was last lined up with a look (realign)
         self.align_base = p("align_base")
         self.aim_looks, self.look_target = p("aim_looks"), tuple(p("look_target"))
         self.look_bx, self.look_bx_low, self.low_z = p("look_base_x"), p("look_base_x_low"), p("low_surface_z")
@@ -1590,22 +1592,32 @@ class FoldTask:
         self.transform_model(lambda xy: G.to_frame(xy, b))
         sp["done"] = True
         # Look again and line the model up with the cloth (odometry over ~1 m and a 90 degree turn).
-        obs = self.last_obs = self.observe(purpose="reposition")
+        self.last_obs = self.observe(purpose="reposition")
+        self.obs_folds = len(self.folds_done)
+        sp["registration"] = self.realign(self.last_obs, "reposition")
+        return True
+
+    def realign(self, obs, why):
+        """Line the fold model (cloth, fold lines, grasp points) up with the cloth in obs: the rigid
+        shift/turn that best overlays them (G.register). Corrects base slip and a shirt tugged by
+        the last fold. Applied only when it clearly helps and is not at the search limit. Returns
+        the registration (JSON-ready) for plan.json."""
         reg = G.register(self._cloud(), obs, *self.grid)
         shift = math.hypot(reg["dx"], reg["dy"])
-        self.ev("reposition_register", **{k: v for k, v in reg.items() if k != "c0"}, shift=shift)
-        self.log.info(f"reposition: model vs camera IoU {reg['iou_before']:.2f} -> {reg['iou_after']:.2f} after "
-                      f"{100 * shift:.1f} cm, {math.degrees(reg['dyaw']):+.1f} deg")
         at_limit = shift > 0.095 or abs(math.degrees(reg["dyaw"])) > 7.5
-        sp["registration"] = {k: (v.tolist() if hasattr(v, "tolist") else v) for k, v in reg.items()}
+        apply = not at_limit and reg["iou_after"] > reg["iou_before"] + 0.02 and reg["iou_after"] > 0.4
+        self.ev("realign", why=why, **{k: v for k, v in reg.items() if k != "c0"}, shift=shift, applied=apply)
+        self.log.info(f"{why}: model vs camera IoU {reg['iou_before']:.2f} -> {reg['iou_after']:.2f} after "
+                      f"{100 * shift:.1f} cm, {math.degrees(reg['dyaw']):+.1f} deg" + ("" if apply else " (not applied)"))
         if at_limit:
-            self.log.warn("reposition: registration hit its search limit; not applying it")
-        elif reg["iou_after"] > reg["iou_before"] + 0.02 and reg["iou_after"] > 0.4:
+            self.log.warn(f"{why}: registration hit its search limit; not applying it")
+        elif apply:
             self.transform_model(lambda xy: G.apply_rigid(xy, reg["c0"], reg["dx"], reg["dy"], reg["dyaw"]))
         elif reg["iou_before"] < 0.4:
-            self.log.warn("reposition: the folded shirt does not match the camera view well; the next "
+            self.log.warn(f"{why}: the folded shirt does not match the camera view well; the next "
                           "grasps snap onto the observed cloth")
-        return True
+        self.realigned_folds = len(self.folds_done)
+        return {k: (v.tolist() if hasattr(v, "tolist") else v) for k, v in reg.items()}
 
     def transform_model(self, f):
         """Apply a plan-frame point map f to the fold model (unfolded cloud, fold lines, grasps)."""
@@ -1765,11 +1777,23 @@ class FoldTask:
         self.view.step, self.view.grasp = st["label"], np.asarray(st["grasp"], float)
         self.view.place, self.view.fold_line = G.target_for(st["grasp"], fold), (fold[0], fold[1])
         attempt = self.attempts[k] = self.attempts.get(k, 0) + 1
+        if attempt == 1 and self.folds_done and self.realigned_folds != len(self.folds_done):
+            # Look again before grasping after a fold: the base slips on the drive between grasps
+            # and a fold can tug the shirt, so a grasp planned from the first look can land a few
+            # cm off a sleeve corner (run 141120). Reuses Verify's look when it was after this fold.
+            if self.last_obs is None or self.obs_folds != len(self.folds_done):
+                self.last_obs = self.observe(purpose="pre_grasp")
+                self.obs_folds = len(self.folds_done)
+            self.realign(self.last_obs, f"{st['label']}: pre-grasp")
+            fold = self.folds[st["fold"]]
+            self.view.grasp = np.asarray(st["grasp"], float)
+            self.view.place, self.view.fold_line = G.target_for(st["grasp"], fold), (fold[0], fold[1])
         grasp = np.asarray(st["grasp"], float)
         if attempt > 1:
             self.log.warn(f"{st['label']}: retry {attempt - 1}: re-perceiving")
             self.ev("retry", step=st["label"], attempt=attempt)
             self.last_obs = self.observe(purpose="retry", looks=self.nearest_look() if self.cloth == "towel" else None)
+            self.obs_folds = len(self.folds_done)
         # Did the previous attempt at this step close on nothing (post-lift check)?
         post_lift_miss = attempt > 1 and any(f.get("step") == st["label"] and f.get("post_lift")
                                              for f in self.grasp_failures)
@@ -1820,6 +1844,7 @@ class FoldTask:
             return True
         obs = self.last_obs = self.observe(purpose="final" if final else "verify",
                                            looks=self.nearest_look() if self.cloth == "towel" and not final else None)
+        self.obs_folds = len(self.folds_done)
         if not completes:
             return True
         done = [self.folds[i] for i in self.folds_done]
