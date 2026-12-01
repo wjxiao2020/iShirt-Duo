@@ -368,7 +368,10 @@ def _look_io(q0):
     io.lifts = []
     io.joint = lambda name: io.q.get(name, 0.0)
 
+    io.goals = []
+
     def send(joints, **kw):
+        io.goals.append(dict(joints))
         if "joint_lift" in joints:
             io.lifts.append(round(joints["joint_lift"], 3))
         io.q.update(joints)
@@ -398,3 +401,21 @@ def test_table_look_keeps_the_work_pose():
     io.aim_head(0.0, -1.57, -1.19)
     io.after_look()
     assert io.lifts[0] == 0.98 and io.lifts[-1] == 0.98
+
+
+def test_floor_look_pulls_the_arm_in_and_turns_the_wrist_in_one_goal():
+    io = _look_io(0.23)
+    io.q["wrist_extension"] = 0.40
+    io.clear_lift = 0.35
+    io.aim_head(0.0, -1.57, -1.19)
+    wrist = [g for g in io.goals if "joint_wrist_yaw" in g]
+    assert len(wrist) == 1 and wrist[0]["wrist_extension"] == pytest.approx(io.ARM_MIN, abs=0.02)
+    assert wrist[0]["joint_wrist_yaw"] == pytest.approx(1.57)
+
+
+def test_base_drives_faster_only_with_the_arm_in():
+    io = _look_io(0.35)
+    io.q["wrist_extension"] = 0.01
+    assert io.base_speed() == io.BASE_SPEED_STOWED > io.BASE_SPEED
+    io.q["wrist_extension"] = 0.30
+    assert io.base_speed() == io.BASE_SPEED

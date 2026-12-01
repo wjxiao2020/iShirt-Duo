@@ -306,7 +306,9 @@ class StretchIO:
             up = cj == "wrist_extension" or joints[cj] > q0[cj] + 0.002
             if not stale or attempt >= (self.CONTACT_RETRIES_UP if up else self.CONTACT_RETRIES_DOWN):
                 break
-            wait = 0.5 * (attempt + 1)
+            # First re-send sooner (most stale flags clear at once: 4 in run 141711, each costing the wait);
+            # later ones as before (1.0, 1.5, ... s), so a flag that lingers still gets the same total time.
+            wait = 0.25 if attempt == 0 else 0.5 * (attempt + 1)
             self.log.warn(f"{cj} goal {joints[cj]:.3f} failed on a stale contact flag after {dt:.2f} s "
                           f"(still at {q1:.3f}); re-sending in {wait:.1f} s")
             self.ev("contact_retry", joints=joints, joint=cj, attempt=attempt + 1, lift=q1, up=up, wait=wait)
@@ -505,6 +507,8 @@ class StretchIO:
     BASE_CHUNK = 0.4  # m per translate goal: the real base is slower than 0.2 m/s and the driver times out at 10 s
 
     BASE_SPEED = 0.08  # m/s: slow base translates (faster ones slipped sideways with the arm out)
+    BASE_SPEED_STOWED = 0.15  # m/s with the arm pulled in (looks, Reposition): 2.4 m at 0.08 was 35 s of run 141711
+    STOWED_EXT = 0.05  # m: arm extension at or below which the base may use BASE_SPEED_STOWED
 
     def move_base_by(self, dx, hold=True):
         """hold=False: drive along the current heading without first turning back to yaw 0."""
@@ -520,9 +524,10 @@ class StretchIO:
             if hold and abs(dx) > 0.05:
                 self.hold_heading()
             bx, by, yaw = self.base_xy_yaw()
+            v = self.base_speed()
             try:
-                self.send({"translate_mobile_base": dx}, duration=max(1.0, abs(dx) / self.BASE_SPEED), settle=False,
-                          speed={"translate_mobile_base": self.BASE_SPEED})
+                self.send({"translate_mobile_base": dx}, duration=max(1.0, abs(dx) / v), settle=False,
+                          speed={"translate_mobile_base": v})
             except MotionError as e:
                 # On carpet the base can stall a few cm short and the driver's 10 s goal timeout
                 # fires; callers (move_base_to_x, approach) re-measure and correct, so continue.
@@ -531,6 +536,14 @@ class StretchIO:
                 self.log.warn(f"base move {dx:+.3f} m timed out; continuing from where it stopped")
                 self.ev("base_timeout", dx=dx)
             self.wait_settled(base_goal=np.array([bx + dx * math.cos(yaw), by + dx * math.sin(yaw)]))
+
+    def base_speed(self):
+        """BASE_SPEED, or BASE_SPEED_STOWED when the arm is pulled in (nothing out to swing)."""
+        try:
+            ext = self.joint("wrist_extension")
+        except MotionError:
+            return self.BASE_SPEED
+        return self.BASE_SPEED_STOWED if ext <= self.STOWED_EXT else self.BASE_SPEED
 
     def move_base_to_x(self, x):
         """Drive along the base heading until base_link x (plan frame) ~= x."""
@@ -800,12 +813,17 @@ class StretchIO:
     def aim_head(self, base_x, pan, tilt):
         """Stow the arm out of view, drive aside, aim the head."""
         self._raise_clear(0.98 if self.clear_lift is None else self.clear_lift)
-        self.send({"wrist_extension": 0.0, "joint_wrist_pitch": PITCH_DOWN, "joint_wrist_yaw": 0.0})
-        self.move_base_to_x(base_x)
         # Swing the gripper out of view (-1.2 presses on a stop in sim and shoves the base).
         # -0.8 (not -1.0) on the real robot: at -1.0 the gripper stalled against the lift carriage.
         yaw = self.look_yaw if self.look_yaw is not None else (1.57 if base_x > 0 else -0.8)
-        self.send({"joint_wrist_pitch": 0.0, "joint_wrist_yaw": yaw})
+        if self.clear_lift is not None:
+            # Floor: pull the arm in and turn the wrist out of view in one goal (one wait, not two).
+            self.send({"wrist_extension": 0.0, "joint_wrist_pitch": 0.0, "joint_wrist_yaw": yaw})
+            self.move_base_to_x(base_x)
+        else:
+            self.send({"wrist_extension": 0.0, "joint_wrist_pitch": PITCH_DOWN, "joint_wrist_yaw": 0.0})
+            self.move_base_to_x(base_x)
+            self.send({"joint_wrist_pitch": 0.0, "joint_wrist_yaw": yaw})
         q = self.joint("joint_lift")
         self.send({"joint_head_pan": pan, "joint_head_tilt": tilt}, duration=2.0)
         try:  # a low look lift is a long drop: go at DROP_SPEED, and stop on contact rather than fail
