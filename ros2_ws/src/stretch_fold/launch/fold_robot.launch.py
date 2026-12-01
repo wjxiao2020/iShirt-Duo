@@ -66,7 +66,9 @@ ARGS = {
     # Low surfaces (the floor): step the retracted arm down until it stops and never command the lift
     # below that. A bin at the foot of the mast or thick carpet stops it above where the URDF puts the
     # floor, and going lower trips "joint_lift contact detected". auto | always | never
-    "touch_down": "auto",
+    # Off by default: grasp and place descents already stop on contact (slowly, over their last 3 cm),
+    # and probing with the retracted arm can land the gripper on the robot's own base.
+    "touch_down": "never",
     # recording
     "runs_dir": "~/stretch_fold_runs",
     "tag": "",

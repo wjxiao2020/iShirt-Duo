@@ -150,7 +150,8 @@ Otherwise the gripper lets go and the step retries.
 it stops, and grasps never go below that point. It does this once per wrist pitch in use. This
 covers a bin or tray on the mast, thick carpet or an uncalibrated URDF on whichever robot you get.
 Keep the floor under the retracted gripper clear (up to ~0.3 m out from the base centre).
-Disable with `touch_down:=never`.
+Off by default (`touch_down:=never`): grasp and place descents already stop on contact, slowly over
+their last 3 cm, and the retracted gripper can land on the robot's own base. Enable with `touch_down:=auto`.
 
 Each run is recorded to `~/stretch_fold_runs/<timestamp>/`. Afterwards, label it, then copy it
 to your laptop to review offline:

@@ -576,14 +576,25 @@ class StretchIO:
             self.move_base_by(dx)
         return float(np.linalg.norm(p - self.grasp_point()))
 
-    def lower_to(self, z, tol=0.003, allow_contact=False):
+    SLOW_ZONE = 0.03  # m: a guarded descent (allow_contact) covers its last few cm slowly ...
+    SLOW_SPEED = 0.02  # m/s: ... so the driver's contact detection stops the lift before it presses hard
+    DROP_SPEED = 0.15  # m/s: long lift moves toward the floor (TouchDown's approach)
+
+    def lower_to(self, z, tol=0.003, allow_contact=False, slow_zone=None):
         """Vertical move with the lift only. xy corrections happen at hover height, never with
         the fingertips on the table (dragging them there yaws and shoves the base).
 
         Returns "reached", "limit" (stopped at the lowest lift allowed, see touch_down) or
         "contact". allow_contact=True (grasp and place descents): a lift contact on the way down
         means the fingertips (or the carriage, on something at the foot of the mast) are on the
-        surface, which is as low as the pinch can go, so stop there instead of failing."""
+        surface, which is as low as the pinch can go, so stop there instead of failing. Such a
+        descent goes at normal speed to slow_zone (SLOW_ZONE) above z, then the rest at SLOW_SPEED."""
+        slow_zone = self.SLOW_ZONE if slow_zone is None else slow_zone
+        slow = allow_contact and slow_zone > 0
+        if slow and float(self.grasp_point()[2]) - z > slow_zone + tol:
+            r = self.lower_to(z + slow_zone, tol=tol, allow_contact=True, slow_zone=0)
+            if r != "reached":
+                return r
         for _ in range(3):
             e = z - self.grasp_point()[2]
             if abs(e) < tol:
@@ -594,8 +605,9 @@ class StretchIO:
                 self.log.info(f"lower_to z {z:.3f}: at the lift limit {self.lift_lo():.3f}, "
                               f"grasp centre at z {z - e:.3f}")
                 return "limit"
+            dur = max(1.0, (q - cmd) / self.SLOW_SPEED) if slow and cmd < q else 1.0
             try:
-                self.send({"joint_lift": cmd}, duration=1.0)
+                self.send({"joint_lift": cmd}, duration=dur)
             except Contact as c:
                 if not allow_contact or c.joint != "joint_lift" or cmd > q:
                     raise
@@ -625,8 +637,8 @@ class StretchIO:
         q = max(q_model + start_above, self.lift_range[0])
         q_end = max(q_model - max_below, self.lift_range[0])
         why, n = None, 0
-        try:
-            self.send({"joint_lift": q}, duration=2.0)
+        try:  # the long drop from the work pose, at DROP_SPEED (one fast goal here slammed the gripper down)
+            self.send({"joint_lift": q}, duration=max(2.0, abs(q0 - q) / self.DROP_SPEED))
         except Contact as c:  # stopped even higher than start_above over the model's floor
             if c.joint != "joint_lift":
                 raise

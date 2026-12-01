@@ -238,3 +238,39 @@ def test_grasp_height_never_below_touch_down():
     assert fold_node.FoldTask.grasp_z(t, 1) == pytest.approx(0.018)
     assert fold_node.FoldTask.grasp_z(t, 12) == pytest.approx(0.022)  # thick stack: model wins
     assert fold_node.FoldTask.grasp_z(t, 1, pitch=-1.05) == pytest.approx(0.0)  # found wrist down only
+
+
+class TimedLift(Lift):
+    """Lift that also records each goal's duration (s)."""
+
+    def __init__(self, **kw):
+        super().__init__(**kw)
+        self.durations = []
+
+    def execute(self, goal):
+        t = goal.trajectory.points[0].time_from_start
+        self.durations.append(t.sec + t.nanosec * 1e-9)
+        return super().execute(goal)
+
+
+def test_guarded_descent_slows_for_the_last_centimetres():
+    lift = TimedLift(q=0.24)  # grasp centre at z 0.098
+    io = _io(lift)
+    assert io.lower_to(0.0, allow_contact=True) == "reached"
+    assert lift.goals[0] == pytest.approx(0.142 + io.SLOW_ZONE)  # normal speed down to 3 cm above
+    assert lift.durations[0] == pytest.approx(1.0)
+    assert lift.goals[-1] == pytest.approx(0.142)
+    assert lift.durations[-1] >= io.SLOW_ZONE / io.SLOW_SPEED - 0.01  # then ~2 cm/s
+
+
+def test_unguarded_moves_keep_normal_speed():
+    lift = TimedLift(q=0.24)
+    _io(lift).lower_to(0.0)
+    assert lift.durations == [pytest.approx(1.0)]
+
+
+def test_touch_down_drops_slowly_from_the_work_pose():
+    lift = TimedLift()
+    _io(lift).touch_down(floor_z=0.0)
+    first_drop = lift.durations[lift.goals.index(pytest.approx(0.182))]
+    assert first_drop >= (0.98 - 0.182) / fold_node.StretchIO.DROP_SPEED - 0.01

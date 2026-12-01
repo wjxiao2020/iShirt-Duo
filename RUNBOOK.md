@@ -8,7 +8,6 @@ bottom. When a step fails, write it in the failure log (section 9) before you fi
 - [ ] Battery charged; charger unplugged (the cable snags when the base moves).
 - [ ] One person keeps the run-stop button in reach all session. Press it to freeze the motors, press again to release.
 - [ ] Floor clear on the arm side: about 1 m out from the arm side and 0.7 m along the base each way.
-      Keep the floor under the retracted gripper clear (out to ~0.3 m): `TouchDown` lowers the arm there until it stops.
 - [ ] Shirt flat, hem toward the robot, hem ~0.25 m out from the base centre, shoulders within 0.77 m.
       A colour that contrasts with the floor helps segmentation.
 
@@ -125,12 +124,12 @@ Window 3. One launch = one run, recorded to `~/stretch_fold_runs/<timestamp>/`.
 
 ```bash
 ros2 launch stretch_fold fold_robot.launch.py \
-  table_source:=param table_z:=0.0 look_mode:=front align_base:=false grasp_dz:=-0.005 \
+  table_source:=param table_z:=0.0 look_mode:=front align_base:=false grasp_dz:=-0.005 touch_down:=never \
   cloth:=shirt shirt:="white tee" surface:="lab floor" operator:=sean notes:="runbook run 1"
 ```
 
 Stages print in order: `PositionMode`, `CalibrateGripper`, `MeasureTable` (uses the param on the
-floor), `CalibrateReach`, `TouchDown`, `Perceive`, `Plan`, then one block per fold step. Success: the
+floor), `CalibrateReach`, `TouchDown` (skipped), `Perceive`, `Plan`, then one block per fold step. Success: the
 launch ends with the run status, then a `[push_runs]` line.
 
 Variants: towel `cloth:=towel`; thick carpet `table_z:=0.015`; steps out of reach `skip_unreachable:=true`.
