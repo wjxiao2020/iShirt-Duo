@@ -360,6 +360,47 @@ def landmarks_from_mask(bev, expect_angle_deg=None):
     return back, c
 
 
+def _shoulder_corner(pts, x_sleeve, x_collar, x_armpit=None, bin_w=0.01, min_bins=8):
+    """Shoulder (canonical frame, collar toward -y): the corner on the collar-side edge where the
+    sleeve's steep top edge meets the shallow shoulder line, found as the break of the best
+    two-line fit to that edge between the sleeve's top corner and its highest point on the way
+    to the collar. It does not need a collar notch: a flat-laid tee often shows none (run 142633:
+    a smooth dome, and the old "highest, a bit outward" rule bunched both shoulders by the
+    collar, 16 cm apart for a 55 cm hem). The corner is kept on the body: no farther out than the
+    armpit (x_armpit), else a sleeve laid straight out (no clear corner) puts it on the sleeve.
+    None if the edge is too short to fit."""
+    sgn = 1.0 if x_collar > x_sleeve else -1.0
+    u = sgn * (pts[:, 0] - x_sleeve)  # distance from the sleeve corner toward the collar
+    span = sgn * (x_collar - x_sleeve) - 0.02
+    if span < min_bins * bin_w:
+        return None
+    edges = np.arange(0.0, span, bin_w)
+    prof = []
+    for e in edges:
+        sel = (u >= e) & (u < e + bin_w)
+        if sel.any():
+            prof.append((e + 0.5 * bin_w, float(pts[sel, 1].min())))
+    if len(prof) < min_bins:
+        return None
+    xs, ys = np.array(prof).T
+    xs, ys = xs[: int(np.argmin(ys)) + 1], ys[: int(np.argmin(ys)) + 1]  # up to the highest point
+    if len(xs) < min_bins:
+        return None
+
+    def sse(a, b):
+        if len(a) < 2:
+            return 0.0
+        r = b - np.polyval(np.polyfit(a, b, 1), a)
+        return float(r @ r)
+    lo = 0.0 if x_armpit is None else sgn * (x_armpit - x_sleeve)
+    ks = [i for i in range(2, len(xs) - 2) if xs[i] >= lo]
+    if not ks:
+        return None
+    k = min(ks, key=lambda i: sse(xs[: i + 1], ys[: i + 1]) + sse(xs[i:], ys[i:]))
+    sel = np.abs(u - xs[k]) <= 0.5 * bin_w
+    return pts[sel][np.argmin(pts[sel, 1])]
+
+
 def _landmarks_canonical(c, pts):
     x, y = pts[:, 0], pts[:, 1]
     cx = 0.5 * (x.min() + x.max())
@@ -395,9 +436,11 @@ def _landmarks_canonical(c, pts):
     # No contour between a sleeve and the collar (a bad mask or collar): leave that shoulder out,
     # the caller rejects the set as incomplete.
     if lm.any():
-        out["shoulder_left"] = pts[lm][np.argmax(-pts[lm, 1] - 0.25 * (pts[lm, 0] - col_x))]
+        sh = _shoulder_corner(pts, out["sleeve_left_top"][0], col_x, None if armpit_l is None else armpit_l[0])
+        out["shoulder_left"] = sh if sh is not None else pts[lm][np.argmax(-pts[lm, 1] - 0.25 * (pts[lm, 0] - col_x))]
     if rm.any():
-        out["shoulder_right"] = pts[rm][np.argmax(-pts[rm, 1] + 0.25 * (pts[rm, 0] - col_x))]
+        sh = _shoulder_corner(pts, out["sleeve_right_top"][0], col_x, None if armpit_r is None else armpit_r[0])
+        out["shoulder_right"] = sh if sh is not None else pts[rm][np.argmax(-pts[rm, 1] + 0.25 * (pts[rm, 0] - col_x))]
     if armpit_l is not None:
         out["armpit_left"] = armpit_l
     if armpit_r is not None:
