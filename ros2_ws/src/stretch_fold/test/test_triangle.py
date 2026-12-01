@@ -137,6 +137,8 @@ def _task():
     cloud = t._cloud()
     t.side = G.side_stance(cloud, np.array([1.0, 0.0]), 0.25)
     t.observe = lambda purpose: G.raster(t._cloud(), GX, GY, RES)  # camera sees the model exactly
+    t.last_obs = None
+    t.pitches, io.offs, io.ext_max = [fold_node.PITCH_DOWN], {fold_node.PITCH_DOWN: [0.0, -0.12, -0.2]}, 0.75
     return t, io
 
 
@@ -169,3 +171,24 @@ def test_collar_first_checks():
     assert "hem is not nearer" in fold_node.shirt_problems(L, collar_first=False)[0]
     flat = dict(L, hem_right=L["hem_left"] + [0.01, 0])  # collapsed hem (run 133209)
     assert "hem 1 cm wide" in fold_node.shirt_problems(flat, collar_first=True)[0]
+
+
+def test_reposition_keeps_clear_of_a_sleeve_that_did_not_fold():
+    t, io = _task()
+    model_x = t.side["pose"][0]
+    # The camera still sees the whole flat shirt: the left sleeve stayed out (missed grasp).
+    t.last_obs = G.raster(t.flat_pts, GX, GY, RES)
+    assert t.reposition() is True
+    assert t.side["pose"][0] < model_x - 0.10  # the drive line moved out past the sleeve
+    sleeve_x = t.flat_pts[:, 0].min()
+    assert -0.25 - io.x == pytest.approx(0.25 + (0.25 + 0.16) - 0.25, abs=0.01) or io.x <= sleeve_x - 0.25 + 1e-6
+
+
+def test_side_stance_moves_in_to_reach_a_wide_shirt():
+    pts, _ = shirt_pts()
+    _, folds = G.plan_triangle(landmarks())
+    cloud = G.apply_folds(pts, folds[:2])  # ~0.50 m wide once the sleeves are in
+    sp = G.side_stance(cloud, np.array([1.0, 0.0]), 0.25, max_far=0.72, min_standoff=0.21)
+    assert sp["far"] == pytest.approx(0.72, abs=1e-6) and sp["standoff"] < 0.25
+    sp = G.side_stance(cloud, np.array([1.0, 0.0]), 0.25, max_far=0.60, min_standoff=0.21)
+    assert sp["standoff"] == pytest.approx(0.21)  # never closer than the base allows

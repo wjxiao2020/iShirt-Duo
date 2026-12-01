@@ -232,18 +232,21 @@ def to_frame(xy, pose):
     return d @ np.array([[c, -s], [s, c]])
 
 
-def side_stance(cloud, u, standoff):
+def side_stance(cloud, u, standoff, max_far=None, min_standoff=None):
     """Where the base goes to fold from the shirt's -x side, arm toward the shirt.
 
     cloud: plan-frame points of the (partly folded) shirt; u: shirt's across-hem axis (+x).
     The base drives along v (perpendicular to u) at `standoff` from the nearest cloth.
     Returns dict: pose (x, y, yaw) of the side stance, turn (x, y): where it turns, on the
     current drive line y = 0, arm (unit vector toward the shirt), near/far (cloth distances
-    from the new drive line)."""
+    from the new drive line). max_far: farthest cloth the arm should reach; the standoff shrinks
+    (not below min_standoff) to bring the far edge within it."""
     a = np.asarray(u, float) / np.linalg.norm(u)
     h = np.array([-a[1], a[0]])  # heading with the arm side (-y of the base) toward +a
     proj_a, proj_h = cloud @ a, cloud @ h
     near, far = float(proj_a.min()), float(proj_a.max())
+    if max_far is not None and far - near + standoff > max_far:
+        standoff = max(min_standoff if min_standoff is not None else 0.0, max_far - (far - near))
     perp = near - standoff
     along = float(0.5 * (proj_h.min() + proj_h.max()))
     pose_xy = perp * a + along * h
@@ -251,7 +254,7 @@ def side_stance(cloud, u, standoff):
         raise ValueError(f"shirt axis {np.round(a, 2)} too far from the plan-frame x axis to drive around it")
     turn = pose_xy - (pose_xy[1] / h[1]) * h  # where the new drive line crosses the current one (y = 0)
     return {"pose": (float(pose_xy[0]), float(pose_xy[1]), float(np.arctan2(h[1], h[0]))),
-            "turn": (float(turn[0]), float(turn[1])), "arm": a, "near": standoff, "far": far - perp}
+            "turn": (float(turn[0]), float(turn[1])), "arm": a, "near": standoff, "far": far - perp, "standoff": standoff}
 
 
 def register(pred, obs, grid_x, grid_y, res, max_shift=0.10, max_rot_deg=8.0):

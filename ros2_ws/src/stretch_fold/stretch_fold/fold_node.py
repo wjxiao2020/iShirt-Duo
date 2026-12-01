@@ -1393,7 +1393,7 @@ class FoldTask:
             front = sorted({st["fold"] for st in self.steps if st.get("stance") != "side"})
             cloud = G.apply_folds(self.flat_pts, [self.folds[i] for i in front])
             try:
-                self.side = G.side_stance(cloud, u, self.side_standoff)
+                self.side = G.side_stance(cloud, u, self.side_standoff, **self._side_limits())
             except ValueError as e:
                 self.log.error(f"side stance: {e}")
                 return False
@@ -1429,6 +1429,14 @@ class FoldTask:
         131535 folded three steps and then stopped on a shoulder 0.86 m out). Fails the plan
         with how far to move the shirt, unless skip_unreachable (the tree then drops those steps)."""
         out = [k for k in range(len(self.steps)) if not self.reach_planned(k)]
+        later = [k for k in out if self.steps[k].get("stance") == "side" and self.side is not None and not self.side.get("done")]
+        if later:
+            # From the side stance: only an estimate before the move. Fold what can be folded from
+            # here; CheckReach decides after Reposition, from the new pose and a new look.
+            labels = [self.steps[k]["label"] for k in later]
+            self.ev("plan_side_reach_warning", steps=labels)
+            self.log.warn(f"may be out of reach from the side stance (checked again there): {'; '.join(labels)}")
+            out = [k for k in out if k not in later]
         if not out:
             return True
         far = 0.0
@@ -1489,6 +1497,11 @@ class FoldTask:
                                + " or ".join(f"{p_:.2f}" for p_ in self.pitches))
         return False
 
+    def _side_limits(self):
+        """side_stance limits: far edge within the arm's reach (2 cm margin), base edge >= 4 cm off the cloth."""
+        ends = [self.io.ext_max - self.io.offs[pt][1] for pt in self.pitches if pt in self.io.offs]
+        return {"max_far": max(ends) - 0.02 if ends else None, "min_standoff": self.base_half_width + 0.04}
+
     def side_clearance(self, cloud):
         """Problems (list of str) with driving to self.side: cloth in the way of the drive along
         the current heading, of the turn, or of the drive along the new heading."""
@@ -1507,8 +1520,8 @@ class FoldTask:
         if d < self.base_turn_radius:
             problems.append(f"cloth {d:.2f} m from the turn point (needs {self.base_turn_radius:.2f})")
         # 3. Along the new drive line: the standoff from the nearest cloth.
-        if self.side_standoff < self.base_half_width + 0.03:
-            problems.append(f"side_standoff {self.side_standoff:.2f} m too small for the base")
+        if sp.get("standoff", self.side_standoff) < self.base_half_width + 0.03:
+            problems.append(f"standoff {sp.get('standoff', self.side_standoff):.2f} m too small for the base")
         return problems
 
     def reposition(self):
@@ -1519,8 +1532,18 @@ class FoldTask:
         predicted shirt onto what the camera sees (corrects the odometry of the move)."""
         if self.side is None or self.side.get("done"):
             return True
-        io, sp = self.io, self.side
+        io = self.io
+        # Plan the move around the cloth the camera saw last as well as the model: a sleeve that
+        # did not fold (no grasp check) still lies where the base would turn and drive.
         cloud = self._cloud()
+        if self.last_obs is not None and self.last_obs.any():
+            cloud = np.vstack([cloud, G.mask_points(self.last_obs, *self.grid)])
+        _, u, _, _, _ = G.shirt_axes(self.landmarks)
+        try:
+            sp = self.side = G.side_stance(cloud, u, self.side_standoff, **self._side_limits())
+        except ValueError as e:
+            self.log.error(f"reposition: {e}")
+            return False
         problems = self.side_clearance(cloud)
         self.ev("reposition_start", pose=sp["pose"], turn=sp["turn"], problems=problems)
         if problems:
@@ -1531,8 +1554,11 @@ class FoldTask:
         io._raise_clear()
         io.send({"wrist_extension": 0.0, "joint_wrist_pitch": PITCH_DOWN, "joint_wrist_yaw": 0.0})
         io.move_base_to_x(sp["turn"][0])
-        yaw = io.base_xy_yaw()[2]
-        io.rotate_base((sp["pose"][2] - yaw + math.pi) % (2 * math.pi) - math.pi)
+        for _ in range(2):  # the turn is open loop: check and correct the heading before driving
+            err = (sp["pose"][2] - io.base_xy_yaw()[2] + math.pi) % (2 * math.pi) - math.pi
+            if abs(err) < 0.01:
+                break
+            io.rotate_base(err)
         h = np.array([math.cos(sp["pose"][2]), math.sin(sp["pose"][2])])
         for _ in range(3):
             b = io.base_xy_yaw()
@@ -1542,6 +1568,7 @@ class FoldTask:
             io.move_base_by(d, hold=False)
         b = io.base_xy_yaw()
         self.ev("reposition_reached", base=b, planned=sp["pose"])
+        sp["reanchor_pose"] = [float(v) for v in b]  # old plan frame -> new: G.to_frame(p, reanchor_pose)
         io.reanchor()
         self.transform_model(lambda xy: G.to_frame(xy, b))
         sp["done"] = True
@@ -1552,7 +1579,11 @@ class FoldTask:
         self.ev("reposition_register", **{k: v for k, v in reg.items() if k != "c0"}, shift=shift)
         self.log.info(f"reposition: model vs camera IoU {reg['iou_before']:.2f} -> {reg['iou_after']:.2f} after "
                       f"{100 * shift:.1f} cm, {math.degrees(reg['dyaw']):+.1f} deg")
-        if reg["iou_after"] > reg["iou_before"] + 0.02 and reg["iou_after"] > 0.4:
+        at_limit = shift > 0.095 or abs(math.degrees(reg["dyaw"])) > 7.5
+        sp["registration"] = {k: (v.tolist() if hasattr(v, "tolist") else v) for k, v in reg.items()}
+        if at_limit:
+            self.log.warn("reposition: registration hit its search limit; not applying it")
+        elif reg["iou_after"] > reg["iou_before"] + 0.02 and reg["iou_after"] > 0.4:
             self.transform_model(lambda xy: G.apply_rigid(xy, reg["c0"], reg["dx"], reg["dy"], reg["dyaw"]))
         elif reg["iou_before"] < 0.4:
             self.log.warn("reposition: the folded shirt does not match the camera view well; the next "
@@ -1665,9 +1696,11 @@ class FoldTask:
                 # sleeve ended as a lump). Peak = lay_height_ratio x half the travel (1.0 would
                 # be the whole flap hanging from the gripper over the fold line).
                 # Low on the floor (lay_height_ratio 0.3): a sleeve rises ~5 cm, not ~16.
-                io.lower_to(max(float(io.grasp_point()[2]), z_grasp + self.pickup_lift))
+                ratio = self.lay_height_ratio if self.collar_first else self.height_ratio
+                if self.collar_first:
+                    io.lower_to(max(float(io.grasp_point()[2]), z_grasp + self.pickup_lift))
                 peak = max(float(io.grasp_point()[2]), place_z + 0.02,
-                           place_z + self.lay_height_ratio * 0.5 * float(np.linalg.norm(goal - grasp_xy)))
+                           place_z + ratio * 0.5 * float(np.linalg.norm(goal - grasp_xy)))
                 io.glide_to(np.r_[grasp_xy + 0.5 * (goal - grasp_xy), peak])
                 io.glide_to(np.r_[goal, place_z + 0.01])
                 io.move_to(np.r_[goal, place_z + 0.01], order="auto", tol=0.015, max_corrections=1)
@@ -1802,7 +1835,10 @@ class FoldTask:
             "landmarks": {k: js(v) for k, v in getattr(self, "landmarks", {}).items()},
             "steps": [{"label": s["label"], "grasp": js(s["grasp"]), "fold": s["fold"], "stance": s.get("stance", "front")}
                       for s in self.steps],
-            "side_stance": None if self.side is None else {k: js(v) for k, v in self.side.items() if k != "cloud_front"},
+            # After Reposition, landmarks/steps/folds are in the side-stance frame; reanchor_pose and
+            # registration map the earlier (front) frame onto it.
+            "side_stance": None if self.side is None else {k: js(v) if not isinstance(v, dict) else v
+                                                           for k, v in self.side.items() if k != "cloud_front"},
             "folds": [[js(a), js(b), js(f)] for a, b, f in self.folds],
             "executed": self.executed,
             "verify": self.log_rows,
@@ -1863,7 +1899,7 @@ def build_tree(task: FoldTask, io: StretchIO, logger):
                 if task.skip_unreachable and task.steps:
                     # Partial fold: drop the steps whose grasp or place point the arm cannot reach
                     # from here (check_reach logs which point), and run the rest.
-                    keep = [st for k, st in enumerate(task.steps) if task.check_reach(k)]
+                    keep = [st for k, st in enumerate(task.steps) if task.reach_planned(k)]
                     skipped = [st["label"] for st in task.steps if st not in keep]
                     if skipped:
                         logger.warning(f"skip_unreachable: skipping {len(skipped)} of {len(task.steps)} steps: "
