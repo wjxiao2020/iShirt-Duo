@@ -1897,8 +1897,17 @@ class FoldTask:
         (tx, ty), (px, py, yaw) = sp["turn"], sp["pose"]
         bx, by, _ = self.io.base_xy_yaw()
         if sp.get("kind") == "bottom":
-            return G.route_problems(cloud, (bx, by), sp["route"], (px, py), self.base_half_width,
-                                    self.base_geom()[1] + self.base_cloth_clearance, self.base_cloth_clearance)
+            # Around the nearer end of the shirt, else the other one (run 20261202-122652: an
+            # unfolded sleeve lay 2 cm off the drive line past the +x end).
+            found = []
+            for route in sp.get("routes", [sp["route"]]):
+                found = G.route_problems(cloud, (bx, by), route, (px, py), self.base_half_width,
+                                         self.base_geom()[1] + self.base_cloth_clearance, self.base_cloth_clearance)
+                if not found:
+                    sp["route"], sp["turn"] = route, route[0]
+                    return []
+                problems.append(f"around x {route[0][0]:+.2f}: " + "; ".join(found))
+            return problems
         # 1. Along the current drive line (y ~ by) from here to the turn point.
         lo, hi = sorted((bx, tx))
         on = (cloud[:, 0] > lo - self.base_half_width) & (cloud[:, 0] < hi + self.base_half_width)

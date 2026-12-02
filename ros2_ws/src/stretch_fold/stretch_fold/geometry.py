@@ -362,17 +362,15 @@ def bottom_stance(cloud, v, standoff, base_xy=(0.0, 0.0), turn_clear=0.42, max_f
     if abs(h[0]) < 0.5:
         raise ValueError(f"shirt axis {np.round(a, 2)} too far from the plan-frame y axis to drive around its hem")
     bx, by = (float(c) for c in base_xy[:2])
-    best = None
-    for x_turn in (float(cloud[:, 0].max()) + turn_clear, float(cloud[:, 0].min()) - turn_clear):
-        travel = abs(x_turn - bx) + abs(pose_xy[1] - by) + abs(pose_xy[0] - x_turn)
-        if best is None or travel < best[0]:
-            best = (travel, x_turn)
-    x_turn = best[1]
-    route = [(x_turn, by), (x_turn, float(pose_xy[1]))]
+    # Around either end of the shirt; shortest first (the caller takes the first clear one).
+    routes = sorted((abs(x - bx) + abs(pose_xy[1] - by) + abs(pose_xy[0] - x), [(x, by), (x, float(pose_xy[1]))])
+                    for x in (float(cloud[:, 0].max()) + turn_clear, float(cloud[:, 0].min()) - turn_clear))
+    travel, route = routes[0]
     down = float(np.arctan2(np.sign(pose_xy[1] - by) or -1.0, 0.0))  # driving from the collar line to the hem line
     return {"kind": "bottom", "pose": (float(pose_xy[0]), float(pose_xy[1]), float(np.arctan2(h[1], h[0]))),
             "turn": route[0], "route": route, "headings": [down, float(np.arctan2(h[1], h[0]))], "arm": a,
-            "near": standoff, "far": far - perp, "standoff": standoff, "travel": best[0]}
+            "near": standoff, "far": far - perp, "standoff": standoff, "travel": travel,
+            "routes": [r for _, r in routes]}
 
 
 def route_problems(cloud, start, route, end, half_width, turn_clear, clearance):

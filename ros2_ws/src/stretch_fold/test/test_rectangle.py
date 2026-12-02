@@ -173,3 +173,15 @@ def test_route_problems_sees_cloth_in_the_way():
     cloud = np.array([[0.5, -0.1]])
     p = G.route_problems(cloud, (0.0, 0.0), [(1.0, 0.0)], (1.0, -1.0), 0.18, 0.42, 0.08)
     assert any(s.startswith("leg 1") for s in p)
+
+
+def test_bottom_route_goes_around_the_other_end_when_the_near_one_is_blocked():
+    t, io = _bottom_task()
+    pts, _ = shirt_pts()
+    cloud = pts + [0.0, -0.07]
+    _, _, v, _, _ = G.shirt_axes(t.landmarks)
+    t.side = G.bottom_stance(cloud, v, 0.26, base_xy=(0.0, 0.0), turn_clear=0.42)
+    near_x = t.side["route"][0][0]
+    blocker = np.array([[near_x - 0.1 * np.sign(near_x), -0.05]])  # cloth on the drive line toward the near end
+    assert t.side_clearance(np.vstack([cloud, blocker])) == []
+    assert np.sign(t.side["route"][0][0]) == -np.sign(near_x)
