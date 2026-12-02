@@ -185,3 +185,11 @@ def test_bottom_route_goes_around_the_other_end_when_the_near_one_is_blocked():
     blocker = np.array([[near_x - 0.1 * np.sign(near_x), -0.05]])  # cloth on the drive line toward the near end
     assert t.side_clearance(np.vstack([cloud, blocker])) == []
     assert np.sign(t.side["route"][0][0]) == -np.sign(near_x)
+
+
+def test_flap_depth_says_which_side_of_the_fold_line():
+    from stretch_fold import fold_node
+    fold = (np.array([0.1, 0.0]), np.array([0.1, 1.0]), np.array([0.2, 0.5]))  # flap at x > 0.1
+    assert fold_node.FoldTask.flap_depth([0.15, 0.3], fold) == pytest.approx(0.05)
+    assert fold_node.FoldTask.flap_depth([0.105, 0.3], fold) < fold_node.FoldTask.FLAP_MIN  # the bad snap
+    assert fold_node.FoldTask.flap_depth([0.0, 0.3], fold) < 0

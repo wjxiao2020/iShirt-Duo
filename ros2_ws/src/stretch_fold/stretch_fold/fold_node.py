@@ -2200,6 +2200,19 @@ class FoldTask:
         pts = G.mask_points(mask, *self.grid)
         return float(np.min(np.linalg.norm(pts - np.asarray(xy), axis=1))) if len(pts) else float("inf")
 
+    # m: a grasp must be at least this far onto the flap it folds. This small shirt's cuff is only ~5
+    # cm past the sleeve's fold line; the bad snap in run 20261202-122652 was < 1 cm from it.
+    FLAP_MIN = 0.015
+    EDGE_INSET = 0.02  # m: a grasp on the cloth's edge moves this far inside (1 cm missed the cuff, run 20261202-122652)
+
+    @staticmethod
+    def flap_depth(xy, fold):
+        """How far (m) xy lies from the fold line on the side that folds over (negative: the other side)."""
+        a, b, side_pt = (np.asarray(p, float) for p in fold)
+        d = (b - a) / np.linalg.norm(b - a)
+        n = np.array([-d[1], d[0]])
+        return float(((np.asarray(xy, float) - a) @ n) * np.sign((side_pt - a) @ n))
+
     def _snap(self, mask, xy, inset=0.015):
         """Nearest observed cloth point at least `inset` in from the silhouette edge."""
         import cv2
@@ -2242,12 +2255,17 @@ class FoldTask:
             fold = self.folds[st["fold"]]
             self.view.grasp = np.asarray(st["grasp"], float)
             self.view.place, self.view.fold_line = G.target_for(st["grasp"], fold), (fold[0], fold[1])
-        grasp = np.asarray(st["grasp"], float)
         if attempt > 1:
             self.log.warn(f"{st['label']}: retry {attempt - 1}: re-perceiving")
             self.ev("retry", step=st["label"], attempt=attempt)
             self.last_obs = self.observe(purpose="retry", looks=self.nearest_look() if self.cloth == "towel" else None)
             self.obs_folds = len(self.folds_done)
+            # Line the model (this step's grasp included) up with the new look before choosing where
+            # to grasp: run 20261202-122652 snapped the cuff grasp 4.2 cm to the nearest cloth, which
+            # was the body next to the fold line, so the sleeve "needed no move" and was never folded.
+            self.realign(self.last_obs, f"{st['label']}: retry")
+            fold = self.folds[st["fold"]]
+        grasp = np.asarray(st["grasp"], float)
         # Did the previous attempt at this step close on nothing (post-lift check)?
         post_lift_miss = attempt > 1 and any(f.get("step") == st["label"] and f.get("post_lift")
                                              for f in self.grasp_failures)
@@ -2261,7 +2279,7 @@ class FoldTask:
             elif d <= self.grasp_miss_m:
                 # On (or just off) the cloth: make sure the pinch lands inside the silhouette, not
                 # on its edge (sleeve ends and corners are edge points).
-                inner = self._snap(self.last_obs, grasp, inset=0.01)
+                inner = self._snap(self.last_obs, grasp, inset=self.EDGE_INSET)
                 if np.linalg.norm(inner - grasp) > 0.003:
                     self.log.info(f"{st['label']}: grasp moved {100*np.linalg.norm(inner - grasp):.1f} cm inside the cloth edge")
                     grasp = inner
@@ -2278,6 +2296,15 @@ class FoldTask:
                     self.grasp_failures[-1]["snapped_cm"] = round(100 * float(np.linalg.norm(snapped - grasp)), 1)
                 grasp = snapped
         tgt = G.target_for(grasp, fold)
+        on_flap = self.flap_depth(grasp, fold)
+        if on_flap < self.FLAP_MIN:
+            # Not on the part this step folds (or within a few cm of its fold line): pinching here
+            # moves nothing, and "already in place" would pass a step that never happened.
+            self.log.error(f"GRASP FAILURE {st['label']}: grasp {np.round(grasp, 3)} is {100 * on_flap:+.1f} cm "
+                           f"onto the flap (needs {100 * self.FLAP_MIN:.1f}) -> re-perceive and retry")
+            self.grasp_failures.append({"step": st["label"], "off_flap_cm": round(100 * on_flap, 1)})
+            self.ev("grasp_failure", step=st["label"], reason="off_flap", flap_cm=round(100 * on_flap, 1), planned=grasp)
+            raise GraspMiss(f"grasp {100 * on_flap:+.1f} cm onto the flap")
         if self.step_pitches(grasp, tgt) is None:
             slid = self.slide_into_reach(k, grasp)
             if slid is not None:
