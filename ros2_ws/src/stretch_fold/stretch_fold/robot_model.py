@@ -68,6 +68,15 @@ def gripper_link(name):
     return name.startswith(("link_wrist", "link_gripper"))
 
 
+def base_footprint(base_pts):
+    """Footprint of the base from its collision points (base frame: x forward, y left, origin on
+    the wheel axis, the point it turns about): x extent, half width (|y| max), and the radius its
+    farthest corner sweeps when it turns in place."""
+    xy = np.asarray(base_pts, float)[:, :2]
+    return {"x_min": float(xy[:, 0].min()), "x_max": float(xy[:, 0].max()),
+            "half_width": float(np.abs(xy[:, 1]).max()), "turn_radius": float(np.linalg.norm(xy, axis=1).max())}
+
+
 def clear_lift(base_pts, gripper_pts, lift, margin):
     """Lift at which the gripper, in the pose it was measured in, is `margin` above the top of the
     base. base_pts: base collision points in the base frame; gripper_pts: gripper collision points

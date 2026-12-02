@@ -85,3 +85,47 @@ def test_side_steps_reach_straight_out_from_the_side_stance():
         g, t = steps[k]["grasp"], G.target_for(steps[k]["grasp"], folds[steps[k]["fold"]])
         out = -G.to_frame(np.array([g, t]), sp["pose"])[:, 1]  # distance out on the arm side
         assert 0.12 <= out[0] <= 0.40 and out[0] < out[1] <= 0.77
+
+
+# ---- stances and wheel clearance (FoldTask, no ROS node)
+
+def _rect_task(ext_max=0.75, clearance=0.08):
+    import test_triangle as T
+    t, io = T._task()
+    t.fold_style, t.collar_first, t.max_steps = "rectangle", True, 8
+    t.steps, t.folds = G.plan_rectangle(t.landmarks)
+    t.base_cloth_clearance = clearance
+    t._base_half_width_param = 0.18
+    io.ext_max = ext_max
+    io.ik = lambda p, pitch=None: (p[0] - io.x, -0.12 - p[1], p[2] + 0.2)  # gantry: base x, extension, lift
+    io.lift_lo = lambda pitch=None: 0.0
+    io.lift_range = (0.0, 1.1)
+    io.reachable = lambda p, margin=0.0, pitch=None: -margin <= io.ik(p)[1] <= io.ext_max + margin
+    t.reach_z_min = {}
+    return t, io
+
+
+def test_every_step_from_the_front_when_in_reach():
+    t, io = _rect_task(ext_max=0.75)  # reaches 0.12-0.87 m out: the whole test shirt
+    t.choose_stances()
+    assert [s["stance"] for s in t.steps] == ["front"] * 5
+
+
+def test_half_fold_moves_to_the_side_together_when_the_hem_is_out_of_reach():
+    t, io = _rect_task(ext_max=0.55)  # reaches 0.12-0.67 m out: shoulders yes, hem (0.75) no
+    t.choose_stances()
+    assert [s["stance"] for s in t.steps] == ["front", "front", "side", "side", "side"]
+
+
+def test_real_clearance_refuses_a_collar_at_0_20():
+    """The old guidance (collar 0.20 m out) leaves 2 cm between the base's side (0.18) and the cloth."""
+    t, io = _rect_task(ext_max=0.75)
+    t.choose_stances()
+    errors = []
+    t.log.error = lambda msg: errors.append(msg)
+    io.base_xy_yaw = lambda: (0.0, 0.0, 0.0)
+    io.base_footprint = lambda: {"x_min": -0.29, "x_max": 0.06, "half_width": 0.18, "turn_radius": 0.34}
+    assert t.front_clearance_ok() is False
+    assert "move the shirt 7 cm away from the robot" in errors[-1]
+    t.flat_pts = t.flat_pts + [0.0, -0.07]  # moved 7 cm away
+    assert t.front_clearance_ok() is True

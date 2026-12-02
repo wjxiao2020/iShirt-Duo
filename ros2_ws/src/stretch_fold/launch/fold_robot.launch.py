@@ -40,7 +40,7 @@ ARGS = {
     "table_z": "0.0",  # surface height (m) with table_source:=param; 0 = floor
     "layer_thickness": "0.002",  # real t-shirt layer
     "max_steps": "8",
-    # triangle: lay the shirt collar toward the robot (collar ~0.20 m out from the base centre); the
+    # triangle: lay the shirt collar toward the robot (nearest edge >= base_cloth_clearance off the base); the
     # robot folds the sleeves, then drives to the shirt's left (-x) side for the rest (needs ~0.6 m of
     # clear floor there). rectangle: the same lay-out and robot moves; sleeves in, left half onto the
     # right, collar down to the hem (five steps, ends a rectangle). classic: hem toward the robot,
