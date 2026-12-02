@@ -2033,10 +2033,18 @@ class FoldTask:
         obs = self.observe(purpose="reposition_check")
         if obs is None or not obs.any():
             return None
-        self.centre_on(obs, "reposition: hem check")
-        self.realign(obs, "reposition: hem check", max_rot_deg=15.0)
+        # From here the shirt is mostly behind the base and the head camera sees only its hem end,
+        # so measure the hem directly (nearest seen cloth along the heading, within 0.3 m of the
+        # model, robust to specks) and leave the model to the full look after the last turn.
         cloud = self._cloud()
-        near = float(cloud[:, 0].max())  # the hem: the cloth nearest along the heading (the shirt is behind)
+        seen = G.mask_points(obs, *self.grid)
+        if len(seen):
+            dist = np.min(np.linalg.norm(seen[:, None, :] - cloud[None, :: max(1, len(cloud) // 400), :], axis=2), axis=1)
+            seen = seen[dist < 0.30]
+        if len(seen) < 30:
+            self.log.warn("reposition: hem check saw too little cloth; keeping the planned stance")
+            return None
+        near = float(np.percentile(seen[:, 0], 98))  # the hem: the cloth nearest along the heading (the shirt is behind)
         # 2 cm over the standoff: the move on to the shirt's side (Reposition2) first drives along this line.
         d = float(np.clip(near + sp.get("standoff", self.side_standoff_min()) + 0.02, -0.40, 0.30))
         self.ev("hem_check", near=near, drive=d)
