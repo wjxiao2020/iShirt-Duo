@@ -1,0 +1,156 @@
+{
+ "schema": 1,
+ "run_id": "20261202-122652",
+ "started": "2026-12-02T12:26:53-05:00",
+ "host": "stretch-se3-3061",
+ "git": {
+  "commit": "3b59199477de478b8564fa0b03669ce198259b0f",
+  "branch": "wx_4th_robot_session",
+  "dirty": false
+ },
+ "meta": {
+  "notes": "full rectangle fold; far_stance bottom (3b59199) + reference-frame grasp check",
+  "operator": "weijia",
+  "shirt": "yellow shirt",
+  "surface": "lab floor"
+ },
+ "params": {
+  "abort_below_iou": 0.0,
+  "aim_looks": true,
+  "align_angle_tol_deg": 1.5,
+  "align_base": false,
+  "align_edge_max": 0.15,
+  "align_edge_target": 0.06,
+  "align_turn_clearance": 0.25,
+  "aligned_depth_topic": "/camera/aligned_depth_to_color/image_raw",
+  "arm_extension_max": 0.52,
+  "base_clearance": 0.05,
+  "base_cloth_clearance": 0.08,
+  "base_frame": "base_link",
+  "base_half_width": 0.18,
+  "base_turn_radius": 0.34,
+  "camera_info_topic": "/camera/color/camera_info",
+  "carry_waypoints": 6,
+  "cloth": "shirt",
+  "depth_info_topic": "/camera/depth/camera_info",
+  "depth_topic": "/camera/depth/image_rect_raw",
+  "far_stance": "bottom",
+  "fold_style": "rectangle",
+  "front_look_lift": 0.2,
+  "front_look_target_y": -0.52,
+  "grasp_check": "gripper_pos",
+  "grasp_check_lift": 0.1,
+  "grasp_dz": 0.0,
+  "grasp_frame": "link_grasp_center",
+  "grasp_held_margin": 0.005,
+  "grasp_inset": 0.03,
+  "grasp_miss_m": 0.02,
+  "grasp_vision": "require",
+  "gripper_closed": -0.3,
+  "gripper_depth_info_topic": "/gripper_camera/depth/camera_info",
+  "gripper_depth_topic": "/gripper_camera/depth/image_rect_raw",
+  "gripper_joint": "joint_gripper_finger_left",
+  "gripper_open": 0.5,
+  "head_looks": [
+   0.62,
+   -2.3,
+   -0.72,
+   -0.62,
+   -0.85,
+   -0.72
+  ],
+  "height_ratio": 1.0,
+  "hover_floor": 0.06,
+  "image_topic": "/camera/color/image_raw",
+  "inspect_steps": [
+   3,
+   5
+  ],
+  "joint_states_topic": "/stretch/joint_states",
+  "lay_height_ratio": 0.3,
+  "layer_thickness": 0.002,
+  "lift_frac": 0.55,
+  "lift_range": [
+   0.1,
+   1.09
+  ],
+  "look_base_x": 0.62,
+  "look_base_x_low": 0.9,
+  "look_mode": "front",
+  "look_target": [
+   0.19,
+   -0.48
+  ],
+  "low_surface_z": 0.3,
+  "max_steps": 8,
+  "meta_notes": "full rectangle fold; far_stance bottom (3b59199) + reference-frame grasp check",
+  "meta_operator": "weijia",
+  "meta_shirt": "yellow shirt",
+  "meta_surface": "lab floor",
+  "observe_every_step": true,
+  "odom_topic": "/odom",
+  "out_dir": "/home/foldteam/stretch_fold_runs/20261202-122652",
+  "overshoot": 0.02,
+  "pickup_lift": 0.02,
+  "pinch_calibration": true,
+  "pinch_margin_frac": 0.5,
+  "pinch_min_delta": 0.002,
+  "place_height": 0.025,
+  "plan_frame": "odom",
+  "reach_pitch": -1.05,
+  "record": true,
+  "segment": "table_depth",
+  "shirt_angle_deg": 0.0,
+  "shirt_min_iou": 0.6,
+  "side_standoff": 0.25,
+  "skip_unreachable": false,
+  "table_look": [
+   0.0,
+   -1.57,
+   -1.1
+  ],
+  "table_source": "param",
+  "table_z": 0.0,
+  "table_z_limits": [
+   0.45,
+   1.0
+  ],
+  "touch_down": "never",
+  "touch_down_clear": 0.002,
+  "towel_size": 0.0,
+  "towel_size_tol": 0.35,
+  "traj": "smooth",
+  "use_fixer": false,
+  "use_sim_time": false,
+  "vision_min_area_cm2": 10.0,
+  "vision_radius": 0.06
+ },
+ "outcome": {
+  "status": "FAILURE",
+  "steps_planned": 5,
+  "pick_places": 3,
+  "folds_done": 2,
+  "grasp_failures": [
+   {
+    "step": "1/5 Right sleeve in",
+    "post_lift": true,
+    "reason": "empty",
+    "snapped_cm": 4.2
+   },
+   {
+    "step": "3/5 Left shoulder onto the right shoulder",
+    "dist_cm": 5.1
+   }
+  ],
+  "observed_iou_last": 0.789,
+  "gripper_empty": -0.29065805130169864,
+  "table_z_used": 0.0,
+  "table_measured": null
+ },
+ "label": {
+  "success": null,
+  "notes": ""
+ },
+ "ended": "2026-12-02T12:30:51-05:00",
+ "wall_s": 238.3
+}
