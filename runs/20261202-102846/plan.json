@@ -1,0 +1,11 @@
+{
+ "landmarks": {},
+ "steps": [],
+ "side_stance": null,
+ "folds": [],
+ "executed": [],
+ "verify": [],
+ "grasp_failures": [],
+ "gripper_calibration_releases": 0,
+ "wall_s": 27.4
+}
