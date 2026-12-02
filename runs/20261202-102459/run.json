@@ -124,7 +124,8 @@
  },
  "outcome": null,
  "label": {
-  "success": null,
-  "notes": ""
+  "success": false,
+  "notes": "software crash before any motion: numpy 2.2.6 in ~/.local (from pip3 install -U hello-robot-stretch-diagnostics on 12-01) broke cv_bridge; removed it, back on numpy 1.26.4",
+  "labelled": "2026-12-02T10:28:42-05:00"
  }
 }
