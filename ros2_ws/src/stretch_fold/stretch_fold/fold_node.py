@@ -2287,7 +2287,14 @@ class FoldTask:
             elif d <= self.grasp_miss_m:
                 # On (or just off) the cloth: make sure the pinch lands inside the silhouette, not
                 # on its edge (sleeve ends and corners are edge points).
-                inner = self._snap(self.last_obs, grasp, inset=self.EDGE_INSET)
+                # Step the inset down if moving in takes the grasp off a short flap (a stub sleeve:
+                # "inside" is toward its fold line; run 20261202-131505).
+                for inset in (self.EDGE_INSET, 0.015, 0.01, 0.005):
+                    inner = self._snap(self.last_obs, grasp, inset=inset)
+                    if self.flap_depth(inner, fold) >= self.FLAP_MIN:
+                        break
+                else:
+                    inner = grasp
                 if np.linalg.norm(inner - grasp) > 0.003:
                     self.log.info(f"{st['label']}: grasp moved {100*np.linalg.norm(inner - grasp):.1f} cm inside the cloth edge")
                     grasp = inner
@@ -2305,6 +2312,14 @@ class FoldTask:
                 grasp = snapped
         tgt = G.target_for(grasp, fold)
         on_flap = self.flap_depth(grasp, fold)
+        if on_flap < self.FLAP_MIN and not st.get("required") and self.flap_depth(st["grasp"], fold) < self.FLAP_MIN \
+                and attempt > 1:
+            # Even the model's own grasp is (almost) on the fold line: this flap barely sticks out
+            # past it (a stub sleeve), so there is nothing to fold. Skip it rather than stop the run.
+            self.log.warn(f"{st['label']}: flap only {100 * on_flap:+.1f} cm past its fold line; nothing to fold, skipping")
+            self.ev("step_skipped", step=st["label"], reason="flap_too_short", flap_cm=round(100 * on_flap, 1))
+            self.skipped_steps.add(k)
+            return True
         if on_flap < self.FLAP_MIN:
             # Not on the part this step folds (or within a few cm of its fold line): pinching here
             # moves nothing, and "already in place" would pass a step that never happened.
