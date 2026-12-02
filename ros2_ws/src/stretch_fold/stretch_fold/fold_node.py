@@ -1044,6 +1044,9 @@ class FoldTask:
             (p("shirt_angle_deg") + (180.0 if self.collar_first else 0.0) + 180.0) % 360.0 - 180.0
         self.side_standoff, self.base_turn_radius = p("side_standoff"), p("base_turn_radius")
         self.far_stance = p("far_stance")
+        self.bottom_route = p("bottom_route")
+        if self.bottom_route not in ("auto", "forward", "backward"):
+            raise ValueError(f"bottom_route must be auto, forward or backward, not {self.bottom_route!r}")
         if self.far_stance not in ("bottom", "side"):
             raise ValueError(f"far_stance must be bottom or side, not {self.far_stance!r}")
         self._base_half_width_param = p("base_half_width")  # fallback without a URDF (base_geom)
@@ -1885,9 +1888,17 @@ class FoldTask:
         (G.side_stance) or beyond its hem (G.bottom_stance)."""
         if self.far_stance == "bottom":
             _, _, v, _, _ = G.shirt_axes(self.landmarks)
-            return G.bottom_stance(cloud, v, max(self.side_standoff, self.side_standoff_min()),
-                                   base_xy=self.io.base_xy_yaw()[:2],
-                                   turn_clear=self.base_geom()[1] + self.base_cloth_clearance, **self._side_limits())
+            bx = self.io.base_xy_yaw()[0]
+            sp = G.bottom_stance(cloud, v, max(self.side_standoff, self.side_standoff_min()),
+                                 base_xy=self.io.base_xy_yaw()[:2],
+                                 turn_clear=self.base_geom()[1] + self.base_cloth_clearance, **self._side_limits())
+            if self.bottom_route in ("forward", "backward"):
+                # Only around that end (bottom_route): the room past the other may hold cables.
+                want = 1.0 if self.bottom_route == "forward" else -1.0
+                sp["routes"] = [r for r in sp["routes"] if np.sign(r[0][0] - bx) == want]
+                sp["route"] = sp["routes"][0]
+                sp["turn"] = sp["route"][0]
+            return sp
         _, u, _, _, _ = G.shirt_axes(self.landmarks)
         return G.side_stance(cloud, u, max(self.side_standoff, self.side_standoff_min()), **self._side_limits())
 
@@ -1988,17 +1999,43 @@ class FoldTask:
         # Look again and line the model up with the cloth (odometry over ~1 m and a 90 degree turn).
         self.last_obs = self.observe(purpose="reposition")
         self.obs_folds = len(self.folds_done)
-        sp["registration"] = self.realign(self.last_obs, "reposition")
+        if sp.get("kind") == "bottom":
+            # The long drive and two turns on carpet slip more than odometry sees: centre the model on
+            # the cloth first, then register with a wider turn search.
+            sp["centred"] = self.centre_on(self.last_obs, "reposition")
+            sp["registration"] = self.realign(self.last_obs, "reposition", max_rot_deg=15.0)
+        else:
+            sp["registration"] = self.realign(self.last_obs, "reposition")
         return True
 
-    def realign(self, obs, why):
+    def centre_on(self, obs, why):
+        """Move the fold model so its cloth's centre sits on the centre of the cloth in obs, if that
+        overlays them better: a first guess for realign after a long drive (run 20261202-132333:
+        11 cm and 8 deg off after the move to the hem, past realign's search). Returns the shift."""
+        seen = G.mask_points(obs, *self.grid)
+        cloud = self._cloud()
+        if len(seen) < 50 or not len(cloud):
+            return None
+        d = seen.mean(0) - cloud.mean(0)
+        res = self.grid[2]
+        before = G.iou(G.raster(cloud, *self.grid), obs)
+        after = G.iou(G.raster(cloud + d, *self.grid), obs)
+        self.ev("centre_on", why=why, shift=d, iou_before=before, iou_after=after, applied=bool(after > before))
+        self.log.info(f"{why}: model centre onto the seen cloth: {100 * np.linalg.norm(d):.1f} cm, "
+                      f"IoU {before:.2f} -> {after:.2f}" + ("" if after > before else " (not applied)"))
+        if after > before:
+            self.transform_model(lambda xy: xy + d)
+            return d
+        return None
+
+    def realign(self, obs, why, max_rot_deg=8.0):
         """Line the fold model (cloth, fold lines, grasp points) up with the cloth in obs: the rigid
         shift/turn that best overlays them (G.register). Corrects base slip and a shirt tugged by
         the last fold. Applied only when it clearly helps and is not at the search limit. Returns
         the registration (JSON-ready) for plan.json."""
-        reg = G.register(self._cloud(), obs, *self.grid)
+        reg = G.register(self._cloud(), obs, *self.grid, max_rot_deg=max_rot_deg)
         shift = math.hypot(reg["dx"], reg["dy"])
-        at_limit = shift > 0.095 or abs(math.degrees(reg["dyaw"])) > 7.5
+        at_limit = shift > 0.095 or abs(math.degrees(reg["dyaw"])) > max_rot_deg - 0.5
         apply = not at_limit and reg["iou_after"] > reg["iou_before"] + 0.02 and reg["iou_after"] > 0.4
         self.ev("realign", why=why, **{k: v for k, v in reg.items() if k != "c0"}, shift=shift, applied=apply)
         self.log.info(f"{why}: model vs camera IoU {reg['iou_before']:.2f} -> {reg['iou_after']:.2f} after "
@@ -2601,6 +2638,9 @@ class FoldNode(Node):
         # Steps out of reach from the front: "bottom" (drive around to beyond the hem; a fold may be
         # split across the move) or "side" (the shirt's -x side; a fold moves as a whole).
         dp("far_stance", "bottom")
+        # far_stance:=bottom: drive around the shirt's end ahead of the base ("forward"), behind it
+        # ("backward"), or whichever is shorter and clear ("auto").
+        dp("bottom_route", "auto")
         dp("side_standoff", 0.25)  # m from the base centre to the nearest cloth at the side stance
         dp("base_turn_radius", 0.34)  # m, without a URDF only (see base_half_width)
         # Without a URDF only: base centre to its side, and the radius its corner sweeps turning in

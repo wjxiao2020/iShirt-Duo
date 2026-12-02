@@ -136,6 +136,7 @@ def test_real_clearance_refuses_a_collar_at_0_20():
 def _bottom_task(ext_max=0.55):
     t, io = _rect_task(ext_max=ext_max)
     t.far_stance = "bottom"
+    t.bottom_route = "auto"
     io.base_xy_yaw = lambda: (0.0, 0.0, 0.0)
     io.base_footprint = lambda: {"x_min": -0.29, "x_max": 0.06, "half_width": 0.18, "turn_radius": 0.34}
     io.offs = {}
@@ -194,3 +195,15 @@ def test_flap_depth_says_which_side_of_the_fold_line():
     assert fold_node.FoldTask.flap_depth([0.105, 0.3], fold) < fold_node.FoldTask.FLAP_MIN  # the bad snap (< 1 cm)
     assert fold_node.FoldTask.flap_depth([0.114, 0.3], fold) > fold_node.FoldTask.FLAP_MIN  # run 131505 second sleeve
     assert fold_node.FoldTask.flap_depth([0.0, 0.3], fold) < 0
+
+
+def test_centre_on_moves_a_model_that_is_far_off_onto_the_seen_cloth():
+    """Run 20261202-132333: after the drive to the hem the model sat 11 cm off, past realign's search."""
+    import test_triangle as T
+    t, io = T._task()
+    t.folds_done = []
+    t._save = lambda: None
+    seen = G.raster(t._cloud() + [0.0, -0.20], T.GX, T.GY, T.RES)
+    d = t.centre_on(seen, "test")
+    assert d == pytest.approx([0.0, -0.20], abs=0.02)
+    assert G.iou(G.raster(t._cloud(), T.GX, T.GY, T.RES), seen) > 0.8

@@ -50,6 +50,9 @@ ARGS = {
     # (rectangle: sleeves and shoulder from the collar, hem corner and collar-to-hem from the hem);
     # "side" folds them from the shirt's side.
     "far_stance": "bottom",
+    # far_stance:=bottom: which end of the shirt to drive around. "forward" (ahead of the base): in the
+    # lab the robot's cables trail behind/right of the base (operator, 2026-12-02). auto | forward | backward
+    "bottom_route": "forward",
     "side_standoff": "0.25",  # m from the base centre to the cloth at the side stance
     "lay_height_ratio": "0.3",  # carry peak / half the carry distance (lower = flatter folds)
     "pickup_lift": "0.02",  # m straight up after the pinch, before the carry
@@ -128,7 +131,7 @@ def _setup(context):
     params = {
         "table_source": lc("table_source"), "table_z": float(lc("table_z")),
         "layer_thickness": float(lc("layer_thickness")),
-        "max_steps": int(lc("max_steps")), "fold_style": lc("fold_style"), "far_stance": lc("far_stance"),
+        "max_steps": int(lc("max_steps")), "fold_style": lc("fold_style"), "far_stance": lc("far_stance"), "bottom_route": lc("bottom_route"),
         "side_standoff": float(lc("side_standoff")), "lay_height_ratio": float(lc("lay_height_ratio")),
         "pickup_lift": float(lc("pickup_lift")), "cloth": lc("cloth"), "towel_size": float(lc("towel_size")), "skip_unreachable": lc("skip_unreachable") == "true", "grasp_inset": float(lc("grasp_inset")), "grasp_offset_x": float(lc("grasp_offset_x")), "grasp_dz": float(lc("grasp_dz")), "segment": lc("segment"), "align_base": lc("align_base") == "true",
         "aim_looks": lc("aim_looks") == "true", "look_mode": lc("look_mode"), "front_look_lift": float(lc("front_look_lift")), "use_fixer": lc("use_fixer") == "true", "traj": lc("traj"),
