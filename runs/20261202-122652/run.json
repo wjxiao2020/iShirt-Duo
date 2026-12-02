@@ -148,8 +148,9 @@
   "table_measured": null
  },
  "label": {
-  "success": null,
-  "notes": ""
+  "success": false,
+  "notes": "far_stance bottom first try. 1/5 cuff grasp missed (0.9 cm inside the edge; reference-frame check caught it), retry snapped 4.2 cm and skipped as already in place: right sleeve likely not folded. 2/5 held 49.6 cm2, folded IoU 0.79. 3/5 shoulder held 62.1 cm2 on retry. Reposition to the hem refused: leg 1 (along the collar line past the +x end) cloth 2 cm from the base side. Stopped at 238 s.",
+  "labelled": "2026-12-02T12:31:12-05:00"
  },
  "ended": "2026-12-02T12:30:51-05:00",
  "wall_s": 238.3
