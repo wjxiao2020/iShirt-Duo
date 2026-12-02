@@ -143,8 +143,9 @@
   "table_measured": null
  },
  "label": {
-  "success": null,
-  "notes": ""
+  "success": false,
+  "notes": "First run with all 5 steps executed (rectangle, far_stance bottom). Operator: all folding actions were done, result not neat. Grasps: 1/5 HELD 24.7 first try (IoU 0.90), 2/5 HELD 46.9 (0.85), 3/5 HELD 32.7, bottom reposition clean (route around -x end), registration after move only 0.48 (-7 deg), 4/5 off cloth 3.1 cm then HELD 24.1 (IoU 0.28), 5/5 HELD 33.0 (final IoU 0.25). Operator across runs: grasps land consistently toward the operator's left (+x): left-sleeve cuff grasp on the very edge or missing, right-sleeve and shoulder grasps nearer the middle than planned (shoulder grasp too central let the folded sleeve fall open).",
+  "labelled": "2026-12-02T13:09:18-05:00"
  },
  "ended": "2026-12-02T13:03:34-05:00",
  "wall_s": 446.2
