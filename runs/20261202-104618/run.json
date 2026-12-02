@@ -134,8 +134,9 @@
   "table_measured": null
  },
  "label": {
-  "success": null,
-  "notes": ""
+  "success": false,
+  "notes": "look reached lift 0.20 (clip under the arm removed); after the look the wrist turned down at lift 0.20 with the arm retracted and the fingers landed on the base (pitch stalled at -1.35, Perceive timeouts). Fixed in 638ec00 (measured base clear lift ~0.36).",
+  "labelled": "2026-12-02T11:07:52-05:00"
  },
  "ended": "2026-12-02T10:47:00-05:00",
  "wall_s": 40.8
