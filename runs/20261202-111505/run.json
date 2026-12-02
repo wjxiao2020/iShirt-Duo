@@ -145,8 +145,9 @@
   "table_measured": null
  },
  "label": {
-  "success": null,
-  "notes": ""
+  "success": false,
+  "notes": "all 5 steps ran (robot said SUCCESS, final IoU 0.25). Operator: first sleeve (+x) pinch missed (gripper too far out, no grasp check: grasp_check none); other sleeve grasped at the shoulder-side cuff corner and folded onto itself; the base stood on the shirt so the half fold could not drag it. Base clear lift 0.343 worked (no wrist contact). Sleeve fix in the commit after 638ec00.",
+  "labelled": "2026-12-02T11:31:37-05:00"
  },
  "ended": "2026-12-02T11:21:36-05:00",
  "wall_s": 389.5
