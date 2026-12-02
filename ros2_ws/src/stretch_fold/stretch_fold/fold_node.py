@@ -1042,6 +1042,7 @@ class FoldTask:
         self.look_bx, self.look_bx_low, self.low_z = p("look_base_x"), p("look_base_x_low"), p("low_surface_z")
         self.look_mode, self.front_ty, self.front_lift = p("look_mode"), p("front_look_target_y"), p("front_look_lift")
         self.base_clearance = p("base_clearance")
+        self.grasp_inset = p("grasp_inset")
         self.hover_floor = p("hover_floor")
         self.view = V.ViewState()
         self.view_snap = None  # name of the next view snapshot to save (set on behaviour-tree step ends)
@@ -1545,7 +1546,8 @@ class FoldTask:
     def plan(self):
         plan_fn = G.plan_towel if self.cloth == "towel" else G.plan_from_landmarks if not self.collar_first \
             else G.plan_rectangle if self.fold_style == "rectangle" else G.plan_triangle
-        self.steps, self.folds = plan_fn(self.landmarks)
+        self.steps, self.folds = plan_fn(self.landmarks, inset=self.grasp_inset) if plan_fn is G.plan_rectangle \
+            else plan_fn(self.landmarks)
         self.steps = self.steps[: self.max_steps]
         self.side = None
         if any(st.get("stance") == "side" for st in self.steps):
@@ -2347,6 +2349,9 @@ class FoldNode(Node):
         # m between the base top and the gripper's lowest point when the wrist turns down with the arm
         # pulled in (floor looks); the lift for it comes from the URDF and TF (measure_base_clear_lift)
         dp("base_clearance", 0.05)
+        # m: fold_style:=rectangle grasps this far in from the shirt's outline (a grasp on the outline
+        # itself closed on the floor beside a sleeve, run 20261202-111505)
+        dp("grasp_inset", 0.03)
         dp("hover_floor", 0.06)  # m: grasp-centre height above the floor for approaching and leaving a grasp/place
         dp("front_look_lift", 0.20)  # arm height for a front look at a low surface: low, so it hides less of the cloth
         dp("align_base", True)  # AlignToTable: square up to the table edge and close the gap before folding

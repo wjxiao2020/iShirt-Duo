@@ -14,8 +14,33 @@ def test_plan_has_five_steps_right_sleeve_first_then_side():
     assert steps[0]["grasp"][0] > 0 > steps[1]["grasp"][0]  # right (+x) sleeve first
 
 
+def test_sleeves_grasp_the_cuff_inset_and_land_on_the_body():
+    """Cuff middle, inset toward the armpit; folded over the side line, so the whole sleeve is on the body."""
+    steps, folds = G.plan_rectangle(landmarks(), inset=0.03)
+    L = landmarks()
+    pts, _ = shirt_pts()
+    for k, side in ((0, "right"), (1, "left")):
+        end, arm = np.array(L[f"sleeve_{side}_end"]), np.array(L[f"armpit_{side}"])
+        g = steps[k]["grasp"]
+        assert np.linalg.norm(g - end) == pytest.approx(0.03)
+        assert np.linalg.norm(arm - g) < np.linalg.norm(arm - end)  # moved in toward the armpit
+        a, b, _ = folds[steps[k]["fold"]]
+        assert a == pytest.approx(arm) and (b - a) == pytest.approx([0, 1])  # side line, along the shirt
+        t = G.target_for(g, folds[steps[k]["fold"]])
+        assert abs(t[0]) < W / 2  # placed on the body
+    out = G.apply_folds(pts, folds[:2])
+    assert np.abs(out[:, 0]).max() == pytest.approx(W / 2, abs=0.01)  # no sleeve left outside the body
+
+
+def test_inset_never_passes_the_armpit():
+    L = landmarks()
+    L["sleeve_right_end"] = [W / 2 + 0.02, COLLAR_Y - 0.09]  # a stub sleeve, 2 cm out
+    steps, _ = G.plan_rectangle(L, inset=0.05)
+    assert steps[0]["grasp"][0] > W / 2  # still on the sleeve
+
+
 def test_left_half_goes_onto_the_right_half():
-    steps, folds = G.plan_rectangle(landmarks())
+    steps, folds = G.plan_rectangle(landmarks(), inset=0.015)
     L = landmarks()
     sh = G.target_for(steps[2]["grasp"], folds[steps[2]["fold"]])
     hem = G.target_for(steps[3]["grasp"], folds[steps[3]["fold"]])

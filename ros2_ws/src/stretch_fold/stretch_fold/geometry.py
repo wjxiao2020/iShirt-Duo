@@ -246,10 +246,13 @@ def plan_triangle(L, inset=0.015):
 # ---- rectangle fold (fold_style:=rectangle): same lay-out and stances as the triangle fold,
 # but folded into a W/2 x H/2 rectangle
 
-def plan_rectangle(L, inset=0.015):
+def plan_rectangle(L, inset=0.03):
     """Fold in five pick-places (same (steps, folds) format as plan_from_landmarks):
 
-    1-2. Right sleeve in, then left: each sleeve's top corner over the armpit-shoulder line.
+    1-2. Right sleeve in, then left: the middle of the cuff, `inset` in along the sleeve, over the
+         body's side line (through the armpit, along the shirt), so the whole sleeve lands on the
+         body. (The cuff's shoulder-side corner over the armpit-shoulder line folded the sleeve
+         onto itself, run 20261202-111505; a grasp on the outline itself missed the cloth.)
     3-4. Left half onto the right half, about the centre line: the left shoulder onto the right
          shoulder, then the left hem corner onto the right hem corner.
     5.   Collar down to the hem (fold line half way up).
@@ -266,13 +269,18 @@ def plan_rectangle(L, inset=0.015):
     uv = lambda p: np.array([(p - c) @ u, (p - c) @ v])
     sides = []
     for name in ("left", "right"):
-        top = P.get(f"sleeve_{name}_top", P.get(f"sleeve_{name}_end", P.get(f"sleeve_{name}_high")))
-        sides.append((top, P[f"armpit_{name}"], P[f"shoulder_{name}"]))
+        end = P.get(f"sleeve_{name}_end", P.get(f"sleeve_{name}_high", P.get(f"sleeve_{name}_top")))
+        sides.append((end, P[f"armpit_{name}"], P[f"shoulder_{name}"]))
     sides.sort(key=lambda s: s[0][0])  # [left (-x), right (+x)]
-    (top_l, arm_l, sh_l), (top_r, arm_r, sh_r) = sides
+    (end_l, arm_l, sh_l), (end_r, arm_r, sh_r) = sides
+
+    def cuff_grasp(end, arm):
+        d = arm - end
+        return end + min(inset, 0.5 * float(np.linalg.norm(d))) * d / max(float(np.linalg.norm(d)), 1e-9)
+
     folds = [
-        (arm_r, sh_r, top_r),
-        (arm_l, sh_l, top_l),
+        (arm_r, arm_r + v, end_r),  # side line through the armpit, along the shirt; the sleeve is the flap
+        (arm_l, arm_l + v, end_l),
         (at(0, 0), at(0, 1), at(-0.5 * W, 0.5 * H)),  # centre line, left half is the flap
         (at(-1, 0.5 * H), at(1, 0.5 * H), at(0, H)),  # half way up, the top is the flap
     ]
@@ -286,8 +294,8 @@ def plan_rectangle(L, inset=0.015):
         f = min(1.0, (q - s_sh[0]) / (s_arm[0] - s_sh[0]))
         top_q = s_sh[1] + f * (s_arm[1] - s_sh[1])
     steps = [
-        {"label": "1/5 Right sleeve in", "grasp": top_r, "fold": 0, "stance": "front"},
-        {"label": "2/5 Left sleeve in", "grasp": top_l, "fold": 1, "stance": "front"},
+        {"label": "1/5 Right sleeve in", "grasp": cuff_grasp(end_r, arm_r), "fold": 0, "stance": "front"},
+        {"label": "2/5 Left sleeve in", "grasp": cuff_grasp(end_l, arm_l), "fold": 1, "stance": "front"},
         # Steps 3-4 fold the half every later fold is laid on: never skipped (see plan_triangle).
         {"label": "3/5 Left shoulder onto the right shoulder", "grasp": sh_l + inset * u - inset * v,
          "fold": 2, "stance": "side", "required": True},
