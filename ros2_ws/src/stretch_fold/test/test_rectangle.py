@@ -129,3 +129,47 @@ def test_real_clearance_refuses_a_collar_at_0_20():
     assert "move the shirt 7 cm away from the robot" in errors[-1]
     t.flat_pts = t.flat_pts + [0.0, -0.07]  # moved 7 cm away
     assert t.front_clearance_ok() is True
+
+
+# ---- far_stance:=bottom: steps out of reach from the front are folded from beyond the hem
+
+def _bottom_task(ext_max=0.55):
+    t, io = _rect_task(ext_max=ext_max)
+    t.far_stance = "bottom"
+    io.base_xy_yaw = lambda: (0.0, 0.0, 0.0)
+    io.base_footprint = lambda: {"x_min": -0.29, "x_max": 0.06, "half_width": 0.18, "turn_radius": 0.34}
+    io.offs = {}
+    return t, io
+
+
+def test_bottom_splits_the_half_fold_shoulder_here_hem_from_the_hem():
+    t, io = _bottom_task(ext_max=0.55)  # shoulders in reach, hem (0.75) not
+    t.choose_stances()
+    assert [s["stance"] for s in t.steps] == ["front"] * 3 + ["side"] * 2
+
+
+def test_bottom_stance_faces_the_hem_and_routes_around_the_shirt():
+    steps, folds = G.plan_rectangle(landmarks())
+    pts, _ = shirt_pts()
+    shift = np.array([0.0, -0.07])  # placed with the front clearance (test_real_clearance_refuses_a_collar_at_0_20)
+    cloud = G.apply_folds(pts, folds[:2]) + shift
+    steps = [{**st, "grasp": st["grasp"] + shift} for st in steps]
+    folds = [tuple(np.asarray(p_) + shift for p_ in f) for f in folds]
+    _, _, v, _, _ = G.shirt_axes(landmarks())
+    sp = G.bottom_stance(cloud, v, 0.26, base_xy=(0.0, 0.0), turn_clear=0.42)
+    hem_y = cloud[:, 1].min()
+    assert sp["pose"][1] == pytest.approx(hem_y - 0.26) and abs(abs(sp["pose"][2]) - np.pi) < 1e-6
+    for k in (3, 4):  # hem corner and collar: on the arm side (-y of the base), hem corner near
+        g, tg = steps[k]["grasp"], G.target_for(steps[k]["grasp"], folds[steps[k]["fold"]])
+        out = -G.to_frame(np.array([g, tg]), sp["pose"])[:, 1]
+        assert (out > 0.2).all()
+    assert -G.to_frame(np.array([steps[3]["grasp"]]), sp["pose"])[0, 1] < 0.35
+    (x1, y1), (x2, y2) = sp["route"]
+    assert y1 == 0.0 and x1 == x2 and y2 == pytest.approx(sp["pose"][1])
+    assert G.route_problems(cloud, (0.0, 0.0), sp["route"], sp["pose"][:2], 0.18, 0.42, 0.08) == []
+
+
+def test_route_problems_sees_cloth_in_the_way():
+    cloud = np.array([[0.5, -0.1]])
+    p = G.route_problems(cloud, (0.0, 0.0), [(1.0, 0.0)], (1.0, -1.0), 0.18, 0.42, 0.08)
+    assert any(s.startswith("leg 1") for s in p)

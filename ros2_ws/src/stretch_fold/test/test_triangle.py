@@ -145,6 +145,7 @@ def _task():
     # test_rectangle.test_real_clearance_refuses_a_collar_at_0_20).
     t.out, t.side_standoff, t.base_turn_radius, t._base_half_width_param = None, 0.25, 0.25, 0.17
     t.base_cloth_clearance = 0.02
+    t.far_stance = "side"
     t.landmarks = landmarks()
     t.steps, t.folds = G.plan_triangle(t.landmarks)
     t.flat_pts, _ = shirt_pts()

@@ -340,6 +340,63 @@ def side_stance(cloud, u, standoff, max_far=None, min_standoff=None):
             "turn": (float(turn[0]), float(turn[1])), "arm": a, "near": standoff, "far": far - perp, "standoff": standoff}
 
 
+def bottom_stance(cloud, v, standoff, base_xy=(0.0, 0.0), turn_clear=0.42, max_far=None, min_standoff=None):
+    """Where the base goes to fold from beyond the hem (the end of the shirt away from the robot),
+    arm toward the shirt, and the route there: the front stance's drive line runs along the
+    collar, so the base drives along it past one end of the shirt, turns to drive down past the
+    hem, and turns again to drive along the hem.
+
+    cloud: plan-frame points of the (partly folded) shirt; v: shirt axis from the hem toward the
+    collar (about +y: the collar faces the robot). standoff: base centre to the nearest cloth (the
+    hem). turn_clear: how far each turn point stays from the cloth (turn radius + clearance).
+    Returns the side_stance dict (pose, arm, near, far, standoff) plus kind "bottom", route (the
+    two turn points) and headings (the heading driven after each turn)."""
+    a = np.asarray(v, float) / np.linalg.norm(v)
+    h = np.array([-a[1], a[0]])  # heading with the arm side (-y of the base) toward +a
+    proj_a, proj_h = cloud @ a, cloud @ h
+    near, far = float(proj_a.min()), float(proj_a.max())
+    if max_far is not None and far - near + standoff > max_far:
+        standoff = max(min_standoff if min_standoff is not None else 0.0, max_far - (far - near))
+    perp = near - standoff
+    pose_xy = perp * a + float(0.5 * (proj_h.min() + proj_h.max())) * h
+    if abs(h[0]) < 0.5:
+        raise ValueError(f"shirt axis {np.round(a, 2)} too far from the plan-frame y axis to drive around its hem")
+    bx, by = (float(c) for c in base_xy[:2])
+    best = None
+    for x_turn in (float(cloud[:, 0].max()) + turn_clear, float(cloud[:, 0].min()) - turn_clear):
+        travel = abs(x_turn - bx) + abs(pose_xy[1] - by) + abs(pose_xy[0] - x_turn)
+        if best is None or travel < best[0]:
+            best = (travel, x_turn)
+    x_turn = best[1]
+    route = [(x_turn, by), (x_turn, float(pose_xy[1]))]
+    down = float(np.arctan2(np.sign(pose_xy[1] - by) or -1.0, 0.0))  # driving from the collar line to the hem line
+    return {"kind": "bottom", "pose": (float(pose_xy[0]), float(pose_xy[1]), float(np.arctan2(h[1], h[0]))),
+            "turn": route[0], "route": route, "headings": [down, float(np.arctan2(h[1], h[0]))], "arm": a,
+            "near": standoff, "far": far - perp, "standoff": standoff, "travel": best[0]}
+
+
+def route_problems(cloud, start, route, end, half_width, turn_clear, clearance):
+    """Cloth in the way of a base route: start -> each turn point in `route` -> end, driving in
+    straight lines (base half_width + clearance off the cloth), turning in place at each turn
+    point (turn_clear off the cloth). List of str, empty when the way is clear."""
+    pts = [np.asarray(p, float)[:2] for p in [start, *route, end]]
+    problems = []
+    for i, (p, q) in enumerate(zip(pts[:-1], pts[1:])):
+        d = q - p
+        L = float(np.linalg.norm(d))
+        if L < 1e-6:
+            continue
+        t = np.clip((cloud - p) @ d / L**2, 0.0, 1.0)
+        gap = float(np.min(np.linalg.norm(cloud - (p + t[:, None] * d), axis=1))) - half_width
+        if gap < clearance - 1e-3:
+            problems.append(f"leg {i + 1}: cloth {gap:.2f} m from the base's side (needs {clearance:.2f})")
+    for i, p in enumerate(pts[1:-1]):
+        dist = float(np.min(np.linalg.norm(cloud - p, axis=1)))
+        if dist < turn_clear:
+            problems.append(f"turn {i + 1}: cloth {dist:.2f} m from the turn point (needs {turn_clear:.2f})")
+    return problems
+
+
 def register(pred, obs, grid_x, grid_y, res, max_shift=0.10, max_rot_deg=8.0):
     """Rigid 2D correction (x, y, yaw about the predicted centroid) that best overlays the
     predicted cloth points on the observed mask (IoU). Returns dict c0 (rotation centre), dx, dy,

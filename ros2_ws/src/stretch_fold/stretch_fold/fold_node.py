@@ -1043,6 +1043,9 @@ class FoldTask:
         self.shirt_angle = None if p("shirt_angle_deg") < -360 else \
             (p("shirt_angle_deg") + (180.0 if self.collar_first else 0.0) + 180.0) % 360.0 - 180.0
         self.side_standoff, self.base_turn_radius = p("side_standoff"), p("base_turn_radius")
+        self.far_stance = p("far_stance")
+        if self.far_stance not in ("bottom", "side"):
+            raise ValueError(f"far_stance must be bottom or side, not {self.far_stance!r}")
         self._base_half_width_param = p("base_half_width")  # fallback without a URDF (base_geom)
         self.base_cloth_clearance = p("base_cloth_clearance")
         self.lay_height_ratio, self.pickup_lift = p("lay_height_ratio"), p("pickup_lift")
@@ -1612,11 +1615,12 @@ class FoldTask:
             self.choose_stances()
         self.side = None
         if any(st.get("stance") == "side" for st in self.steps):
-            _, u, _, _, _ = G.shirt_axes(self.landmarks)
-            front = sorted({st["fold"] for st in self.steps if st.get("stance") != "side"})
+            # Folds finished before the move (a fold split across it, rectangle 3/5 + 4/5, is not yet).
+            moved = {st["fold"] for st in self.steps if st.get("stance") == "side"}
+            front = sorted({st["fold"] for st in self.steps if st.get("stance") != "side"} - moved)
             cloud = G.apply_folds(self.flat_pts, [self.folds[i] for i in front])
             try:
-                self.side = G.side_stance(cloud, u, max(self.side_standoff, self.side_standoff_min()), **self._side_limits())
+                self.side = self.away_stance(cloud)
             except ValueError as e:
                 self.log.error(f"side stance: {e}")
                 return False
@@ -1642,6 +1646,11 @@ class FoldTask:
             else:
                 groups.append([k])
         moved, why = [], None
+        if self.far_stance == "bottom":
+            # From beyond the hem the near half of a fold is as easy as the far half, so a fold may be
+            # split across the move: every step in reach from here stays here, up to the first one
+            # that is not (rectangle: sleeves and the shoulder here, hem corner and collar from the hem).
+            groups = [[k] for g in groups for k in g]
         for g in groups:
             out = [k for k in g if self.step_pitches(self.steps[k]["grasp"],
                                                      G.target_for(self.steps[k]["grasp"], self.folds[self.steps[k]["fold"]])) is None]
@@ -1653,7 +1662,7 @@ class FoldTask:
                 moved.append(self.steps[k]["label"])
         side = [st["label"] for st in self.steps if st.get("stance") == "side"]
         self.log.info("stances: " + ("every step from here, no Reposition" if not side else
-                                     f"{why}: Reposition before {side[0]}"))
+                                     f"{why}: Reposition ({self.far_stance}) before {side[0]}"))
         self.ev("stances", front=[st["label"] for st in self.steps if st.get("stance") != "side"], side=side, why=why)
 
     def front_clearance_ok(self):
@@ -1870,12 +1879,26 @@ class FoldTask:
         ends = [self.io.ext_max - self.io.offs[pt][1] for pt in self.pitches if pt in self.io.offs]
         return {"max_far": max(ends) - 0.02 if ends else None, "min_standoff": self.side_standoff_min()}
 
+    def away_stance(self, cloud):
+        """The stance for the steps out of reach from the front (far_stance): the shirt's side
+        (G.side_stance) or beyond its hem (G.bottom_stance)."""
+        if self.far_stance == "bottom":
+            _, _, v, _, _ = G.shirt_axes(self.landmarks)
+            return G.bottom_stance(cloud, v, max(self.side_standoff, self.side_standoff_min()),
+                                   base_xy=self.io.base_xy_yaw()[:2],
+                                   turn_clear=self.base_geom()[1] + self.base_cloth_clearance, **self._side_limits())
+        _, u, _, _, _ = G.shirt_axes(self.landmarks)
+        return G.side_stance(cloud, u, max(self.side_standoff, self.side_standoff_min()), **self._side_limits())
+
     def side_clearance(self, cloud):
         """Problems (list of str) with driving to self.side: cloth in the way of the drive along
         the current heading, of the turn, or of the drive along the new heading."""
         sp, problems = self.side, []
         (tx, ty), (px, py, yaw) = sp["turn"], sp["pose"]
         bx, by, _ = self.io.base_xy_yaw()
+        if sp.get("kind") == "bottom":
+            return G.route_problems(cloud, (bx, by), sp["route"], (px, py), self.base_half_width,
+                                    self.base_geom()[1] + self.base_cloth_clearance, self.base_cloth_clearance)
         # 1. Along the current drive line (y ~ by) from here to the turn point.
         lo, hi = sorted((bx, tx))
         on = (cloud[:, 0] > lo - self.base_half_width) & (cloud[:, 0] < hi + self.base_half_width)
@@ -1913,34 +1936,39 @@ class FoldTask:
         cloud = self._cloud()
         if self.last_obs is not None and self.last_obs.any():
             cloud = np.vstack([cloud, G.mask_points(self.last_obs, *self.grid)])
-        _, u, _, _, _ = G.shirt_axes(self.landmarks)
         try:
-            sp = self.side = G.side_stance(cloud, u, max(self.side_standoff, self.side_standoff_min()), **self._side_limits())
+            sp = self.side = self.away_stance(cloud)
         except ValueError as e:
             self.log.error(f"reposition: {e}")
             return False
         problems = self.side_clearance(cloud)
         self.ev("reposition_start", pose=sp["pose"], turn=sp["turn"], problems=problems)
         if problems:
-            self.log.error("reposition: not enough room to move to the shirt's side: " + "; ".join(problems))
+            where = "beyond the shirt's hem" if sp.get("kind") == "bottom" else "to the shirt's side"
+            self.log.error(f"reposition: not enough room to move {where}: " + "; ".join(problems))
             return False
-        self.log.info(f"reposition: to ({sp['pose'][0]:+.2f}, {sp['pose'][1]:+.2f}) heading "
-                      f"{math.degrees(sp['pose'][2]):+.0f} deg via the turn at x {sp['turn'][0]:+.2f}")
+        route = sp.get("route", [sp["turn"]])
+        headings = sp.get("headings", [sp["pose"][2]])
+        self.log.info(f"reposition ({sp.get('kind', 'side')}): to ({sp['pose'][0]:+.2f}, {sp['pose'][1]:+.2f}) heading "
+                      f"{math.degrees(sp['pose'][2]):+.0f} deg via " + ", ".join(f"({x:+.2f}, {y:+.2f})" for x, y in route))
         io._raise_clear()
         io.send({"wrist_extension": 0.0, "joint_wrist_pitch": PITCH_DOWN, "joint_wrist_yaw": 0.0})
-        io.move_base_to_x(sp["turn"][0])
-        for _ in range(2):  # the turn is open loop: check and correct the heading before driving
-            err = (sp["pose"][2] - io.base_xy_yaw()[2] + math.pi) % (2 * math.pi) - math.pi
-            if abs(err) < 0.01:
-                break
-            io.rotate_base(err)
-        h = np.array([math.cos(sp["pose"][2]), math.sin(sp["pose"][2])])
-        for _ in range(3):
-            b = io.base_xy_yaw()
-            d = float((np.array(sp["pose"][:2]) - b[:2]) @ h)
-            if abs(d) < 0.005:
-                break
-            io.move_base_by(d, hold=False)
+        io.move_base_to_x(route[0][0])
+        legs = [*route[1:], sp["pose"][:2]]
+        for yaw, goal in zip(headings, legs):
+            for _ in range(2):  # the turn is open loop: check and correct the heading before driving
+                err = (yaw - io.base_xy_yaw()[2] + math.pi) % (2 * math.pi) - math.pi
+                if abs(err) < 0.01:
+                    break
+                io.rotate_base(err)
+            h = np.array([math.cos(yaw), math.sin(yaw)])
+            for _ in range(3):
+                b = io.base_xy_yaw()
+                d = float((np.array(goal[:2]) - b[:2]) @ h)
+                if abs(d) < 0.005:
+                    break
+                io.move_base_by(d, hold=False)
+            self.ev("reposition_leg", goal=list(goal[:2]), heading=yaw, base=io.base_xy_yaw())
         b = io.base_xy_yaw()
         self.ev("reposition_reached", base=b, planned=sp["pose"])
         sp["reanchor_pose"] = [float(v) for v in b]  # old plan frame -> new: G.to_frame(p, reanchor_pose)
@@ -2506,6 +2534,9 @@ class FoldNode(Node):
         # "rectangle" (same lay-out and stances: sleeves in, left half onto the right, collar to hem;
         # see geometry.plan_rectangle)
         dp("fold_style", "classic")
+        # Steps out of reach from the front: "bottom" (drive around to beyond the hem; a fold may be
+        # split across the move) or "side" (the shirt's -x side; a fold moves as a whole).
+        dp("far_stance", "bottom")
         dp("side_standoff", 0.25)  # m from the base centre to the nearest cloth at the side stance
         dp("base_turn_radius", 0.34)  # m, without a URDF only (see base_half_width)
         # Without a URDF only: base centre to its side, and the radius its corner sweeps turning in
