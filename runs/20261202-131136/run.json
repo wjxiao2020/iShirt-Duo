@@ -138,8 +138,9 @@
   "table_measured": null
  },
  "label": {
-  "success": null,
-  "notes": ""
+  "success": false,
+  "notes": "grasp_offset_x -0.02 attempt. First look rejected (template fit 0.22, 7 cm of cloth: shirt likely not laid flat yet); run-stop pressed during the re-perceive look (lift goal timed out). No grasps.",
+  "labelled": "2026-12-02T13:12:38-05:00"
  },
  "ended": "2026-12-02T13:12:23-05:00",
  "wall_s": 46.4
