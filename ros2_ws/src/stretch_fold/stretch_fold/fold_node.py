@@ -1766,6 +1766,16 @@ class FoldTask:
         (see stop_for_required) is never skipped."""
         if self.check_reach(k):
             return True
+        if (self.side is not None and self.side.get("kind") == "bottom" and self.side.get("done")
+                and self.steps[k].get("stance") == "side" and not getattr(self, "side2_done", False)):
+            # Planned in reach from beyond the hem, but not from where the robot really stands (run
+            # 20261202-133907: collar 0.92 m out): move on to the shirt's side and check again there.
+            self.log.warn(f"{self.steps[k]['label']}: out of reach beyond the hem; moving to the shirt's side")
+            self.ev("side2_fallback", step=self.steps[k]["label"])
+            for st in self.steps[k:]:
+                st["stance"] = "side2"
+            if self.reposition_side() and self.check_reach(k):
+                return True
         if not self.skip_unreachable:
             return False
         if self.steps[k].get("required"):
