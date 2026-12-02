@@ -147,8 +147,9 @@
   "table_measured": null
  },
  "label": {
-  "success": null,
-  "notes": ""
+  "success": false,
+  "notes": "Sleeve 1 first try missed again (1.2 cm inside the edge, 0.6 cm2); retry realigned and HELD 14.1 cm2 (no false skip), IoU 0.86. Sleeve 2 HELD 38 cm2, IoU 0.77. Shoulder off cloth 2.6 cm, retry HELD 29.2 cm2. Reposition (bottom) refused both ways: leg 1 cloth 3 cm from the base side (front gap was 11 cm at start): shirt pulled toward the robot by the folds, or the wrist in the last look counted as cloth. 279 s.",
+  "labelled": "2026-12-02T12:51:30-05:00"
  },
  "ended": "2026-12-02T12:51:08-05:00",
  "wall_s": 279.4
