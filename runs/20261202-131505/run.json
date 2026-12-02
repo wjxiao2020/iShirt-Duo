@@ -151,8 +151,9 @@
   "table_measured": null
  },
  "label": {
-  "success": null,
-  "notes": ""
+  "success": false,
+  "notes": "grasp_offset_x -0.02. 1/5 HELD 45.1 cm2 first try (largest bite on that sleeve today), IoU 0.88. 2/5 refused 3x by the new off-flap check: cuff grasp 0.7-1.4 cm past the sleeve's fold line (needs 1.5) with model fit 0.94: the sleeve sticks out only ~4 cm. Threshold lowered to 1 cm after this run. 129 s.",
+  "labelled": "2026-12-02T13:17:55-05:00"
  },
  "ended": "2026-12-02T13:17:14-05:00",
  "wall_s": 128.6
