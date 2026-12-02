@@ -142,8 +142,9 @@
   "table_measured": null
  },
  "label": {
-  "success": null,
-  "notes": ""
+  "success": false,
+  "notes": "New grasp check (7f24c2d) worked: sleeve 1 first try a real miss (0.8 cm2 hidden, frames identical), retry HELD 45.7 cm2; sleeve 2 HELD 52.3 cm2 first try. Both sleeves folded. Shirt gap 13.9 cm put the hem out of front reach -> Reposition refused (cloth 0.25 m from the turn point). Stopped at 197 s.",
+  "labelled": "2026-12-02T12:14:40-05:00"
  },
  "ended": "2026-12-02T12:14:27-05:00",
  "wall_s": 197.5
