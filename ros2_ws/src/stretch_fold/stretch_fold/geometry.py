@@ -243,6 +243,62 @@ def plan_triangle(L, inset=0.015):
     return steps, folds
 
 
+# ---- rectangle fold (fold_style:=rectangle): same lay-out and stances as the triangle fold,
+# but folded into a W/2 x H/2 rectangle
+
+def plan_rectangle(L, inset=0.015):
+    """Fold in five pick-places (same (steps, folds) format as plan_from_landmarks):
+
+    1-2. Right sleeve in, then left: each sleeve's top corner over the armpit-shoulder line.
+    3-4. Left half onto the right half, about the centre line: the left shoulder onto the right
+         shoulder, then the left hem corner onto the right hem corner.
+    5.   Collar down to the hem (fold line half way up).
+
+    "Left" / "right" are by plan-frame x: right = +x, toward the robot's front. Sleeves are done
+    from where the robot parks ("front": collar toward the robot, sleeves near it, carried along
+    the base); right first leaves the base at the -x end, where Reposition goes. Steps 3-5 are
+    done from the shirt's -x side ("side"): there the left half is the near half, so steps 3-4
+    reach out straight across the shirt (near grasp, wrist down; place at the far edge), and the
+    last fold is carried along the base."""
+    P = {k: np.asarray(v, float) for k, v in L.items()}
+    c, u, v, W, H = shirt_axes(P)
+    at = lambda s, t: c + s * u + t * v
+    uv = lambda p: np.array([(p - c) @ u, (p - c) @ v])
+    sides = []
+    for name in ("left", "right"):
+        top = P.get(f"sleeve_{name}_top", P.get(f"sleeve_{name}_end", P.get(f"sleeve_{name}_high")))
+        sides.append((top, P[f"armpit_{name}"], P[f"shoulder_{name}"]))
+    sides.sort(key=lambda s: s[0][0])  # [left (-x), right (+x)]
+    (top_l, arm_l, sh_l), (top_r, arm_r, sh_r) = sides
+    folds = [
+        (arm_r, sh_r, top_r),
+        (arm_l, sh_l, top_l),
+        (at(0, 0), at(0, 1), at(-0.5 * W, 0.5 * H)),  # centre line, left half is the flap
+        (at(-1, 0.5 * H), at(1, 0.5 * H), at(0, H)),  # half way up, the top is the flap
+    ]
+    # Top edge of the folded half at a quarter of the width: the shoulder line out to the
+    # shoulder, then the sleeve fold line down to the armpit.
+    s_sh, s_arm = uv(sh_r), uv(arm_r)
+    q = 0.25 * W
+    if q <= s_sh[0] or s_arm[0] <= s_sh[0]:
+        top_q = s_sh[1]
+    else:
+        f = min(1.0, (q - s_sh[0]) / (s_arm[0] - s_sh[0]))
+        top_q = s_sh[1] + f * (s_arm[1] - s_sh[1])
+    steps = [
+        {"label": "1/5 Right sleeve in", "grasp": top_r, "fold": 0, "stance": "front"},
+        {"label": "2/5 Left sleeve in", "grasp": top_l, "fold": 1, "stance": "front"},
+        # Steps 3-4 fold the half every later fold is laid on: never skipped (see plan_triangle).
+        {"label": "3/5 Left shoulder onto the right shoulder", "grasp": sh_l + inset * u - inset * v,
+         "fold": 2, "stance": "side", "required": True},
+        {"label": "4/5 Left hem corner onto the right hem corner", "grasp": at(-0.5 * W + inset, inset),
+         "fold": 2, "stance": "side", "required": True},
+        {"label": "5/5 Collar down to the hem", "grasp": at(q, max(0.5 * H + inset, top_q - 2 * inset)),
+         "fold": 3, "stance": "side"},
+    ]
+    return steps, folds
+
+
 def to_frame(xy, pose):
     """Plan-frame points -> the frame of a base at pose (x, y, yaw): p' = Rz(-yaw) (p - (x, y))."""
     x0, y0, yaw = pose

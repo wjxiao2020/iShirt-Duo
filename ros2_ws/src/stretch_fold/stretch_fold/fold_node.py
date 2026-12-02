@@ -980,15 +980,15 @@ class FoldTask:
         self.segment = p("segment")
         self.towel_size, self.towel_size_tol = p("towel_size"), p("towel_size_tol")
         self.fold_style = p("fold_style")
-        self.collar_first = self.cloth == "shirt" and self.fold_style == "triangle"
+        self.collar_first = self.cloth == "shirt" and self.fold_style in ("triangle", "rectangle")
         # shirt_angle_deg is relative to the expected lay-out: hem toward the robot (classic) or
-        # collar toward the robot (triangle, 180 degrees).
+        # collar toward the robot (triangle / rectangle, 180 degrees).
         self.shirt_angle = None if p("shirt_angle_deg") < -360 else \
             (p("shirt_angle_deg") + (180.0 if self.collar_first else 0.0) + 180.0) % 360.0 - 180.0
         self.side_standoff, self.base_turn_radius = p("side_standoff"), p("base_turn_radius")
         self.base_half_width = p("base_half_width")
         self.lay_height_ratio, self.pickup_lift = p("lay_height_ratio"), p("pickup_lift")
-        self.side = None  # side stance (G.side_stance) for fold_style:=triangle, set in plan()
+        self.side = None  # side stance (G.side_stance) for fold_style:=triangle / rectangle, set in plan()
         self.shirt_min_iou = p("shirt_min_iou")
         self.skip_unreachable = p("skip_unreachable")
         self.skipped_steps = set()  # step indices CheckReach skipped (skip_unreachable)
@@ -1497,7 +1497,8 @@ class FoldTask:
         return True
 
     def plan(self):
-        plan_fn = G.plan_towel if self.cloth == "towel" else G.plan_triangle if self.collar_first else G.plan_from_landmarks
+        plan_fn = G.plan_towel if self.cloth == "towel" else G.plan_from_landmarks if not self.collar_first \
+            else G.plan_rectangle if self.fold_style == "rectangle" else G.plan_triangle
         self.steps, self.folds = plan_fn(self.landmarks)
         self.steps = self.steps[: self.max_steps]
         self.side = None
@@ -1549,7 +1550,7 @@ class FoldTask:
         return min(need) if need else None
 
     def stop_for_required(self, k):
-        """A step the rest of the fold is laid on (triangle hem corners) is out of reach: fail with
+        """A step the rest of the fold is laid on (triangle hem corners, rectangle half fold) is out of reach: fail with
         how far to move the shirt, never skip it (run 142757 skipped step 4 and the tip, thirds and
         final fold went onto half a triangle)."""
         st = self.steps[k]
@@ -2308,7 +2309,9 @@ class FoldNode(Node):
         dp("shirt_angle_deg", 0.0)  # lay-out turned from the expected one (deg); < -360 = search all orientations
         # "classic" (hem toward the robot: sleeves in, sides in, hem up) | "triangle" (collar toward
         # the robot: sleeves over from the front, then from the shirt's -x side: hem corners to the
-        # centre, tip to the collar, letter fold, bottom to top; see geometry.plan_triangle)
+        # centre, tip to the collar, letter fold, bottom to top; see geometry.plan_triangle) |
+        # "rectangle" (same lay-out and stances: sleeves in, left half onto the right, collar to hem;
+        # see geometry.plan_rectangle)
         dp("fold_style", "classic")
         dp("side_standoff", 0.25)  # m from the base centre to the nearest cloth at the side stance
         dp("base_turn_radius", 0.27)  # m: keep cloth at least this far from the base centre while turning

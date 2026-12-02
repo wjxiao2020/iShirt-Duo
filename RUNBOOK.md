@@ -36,8 +36,11 @@ Don't start the gripper camera; the fold launch does that.
 ```bash
 ros2 launch stretch_fold fold_robot.launch.py shirt:="white tee" surface:="lab floor" operator:=sean notes:="..."
 ```
-Order: sleeves from where it parks, then `Reposition` (backs up, turns 90°, drives alongside the shirt),
-then hem corners, tip, letter fold, bottom up. The defaults are the floor setup, so pass nothing else.
+Order (`fold_style:=rectangle`, the default): right sleeve in, left sleeve in, from where it parks; then
+`Reposition` (backs up, turns 90°, drives alongside the shirt's left end); then left shoulder onto the right
+shoulder, left hem corner onto the right hem corner, collar down to the hem. Ends a rectangle (half the
+width, half the length). "Left" = the end toward the robot's back. The old 45° triangle fold is
+`fold_style:=triangle`. The defaults are the floor setup, so pass nothing else.
 - Ends with a `[push_runs]` line: `pushed` is good. `NOT pushed` means the run is safe on the robot; push it in section 6.
 - Label every run, failures too:
   `ros2 run stretch_fold label_run ~/stretch_fold_runs/<run> --success no --notes "..."`
@@ -57,7 +60,7 @@ Every folder in `~/stretch_fold_runs` should be listed. Then power off and plug 
 | Run-stop trips on every move / `joint_lift` timeouts (`error_code=-4`) | Low battery. Charge or use SUPPLY mode; recheck with `stretch_system_check.py`. |
 | Waits forever at `PositionMode` | Driver down: check and restart terminal 1. |
 | `Perceive` rejects the shirt | Check `segment_obs*.jpg` (red = cloth). Smooth the shirt, collar ~0.20 m out, rerun. |
-| "out of reach ... move the shirt N cm toward the robot" | Move it that much and rerun (hem corners are never skipped). |
+| "out of reach ... move the shirt N cm toward the robot" | Move it that much and rerun (the half fold, steps 3-4, is never skipped). |
 | `Reposition`: "not enough room" / cloth in the way | Move the shirt ~5 cm further out, or clear past its left end. |
 | Pinches carpet or misses the cloth | `grasp_dz` in 3 mm steps (lower = bite deeper). |
 | Flaps bunch / drag | `lay_height_ratio:=0.2` / `0.5`. |

@@ -42,8 +42,10 @@ ARGS = {
     "max_steps": "8",
     # triangle: lay the shirt collar toward the robot (collar ~0.20 m out from the base centre); the
     # robot folds the sleeves, then drives to the shirt's left (-x) side for the rest (needs ~0.6 m of
-    # clear floor there). classic: hem toward the robot, the old seven-step fold.
-    "fold_style": "triangle",
+    # clear floor there). rectangle: the same lay-out and robot moves; sleeves in, left half onto the
+    # right, collar down to the hem (five steps, ends a rectangle). classic: hem toward the robot,
+    # the old seven-step fold.
+    "fold_style": "rectangle",
     "side_standoff": "0.25",  # m from the base centre to the cloth at the side stance
     "lay_height_ratio": "0.3",  # carry peak / half the carry distance (lower = flatter folds)
     "pickup_lift": "0.02",  # m straight up after the pinch, before the carry
