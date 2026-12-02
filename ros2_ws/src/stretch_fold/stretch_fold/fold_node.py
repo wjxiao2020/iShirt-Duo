@@ -50,16 +50,18 @@ from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.duration import Duration
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
-from rclpy.qos import qos_profile_sensor_data
+from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from rclpy.time import Time
 from nav_msgs.msg import Odometry
 from sensor_msgs.msg import CameraInfo, Image, JointState
+from std_msgs.msg import String
 from std_srvs.srv import Trigger
 from tf2_ros import Buffer, TransformListener
 from trajectory_msgs.msg import JointTrajectoryPoint
 
 from stretch_fold import geometry as G
 from stretch_fold import grasp_vision as GV
+from stretch_fold import robot_model as RM
 from stretch_fold import view as V
 from stretch_fold import runlog as RL
 from stretch_fold import repo_root, use_fold_lib
@@ -158,6 +160,11 @@ class StretchIO:
                                      qos_profile_sensor_data, callback_group=cbg)
             node.create_subscription(CameraInfo, p("gripper_depth_info_topic").value,
                                      lambda m: setattr(self, "_gdepth_info", m), qos_profile_sensor_data, callback_group=cbg)
+        # The robot's URDF (latched by robot_state_publisher): base and gripper collision shapes
+        # for measure_base_clear_lift.
+        self._urdf: str | None = None
+        node.create_subscription(String, "/robot_description", lambda m: setattr(self, "_urdf", m.data),
+                                 QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL), callback_group=cbg)
 
     def _on_js(self, m):
         self._js, self._js_wall = m, time.time()
@@ -599,6 +606,7 @@ class StretchIO:
             # raises it (and moves it out), so it can turn right where it is.
             if float(self.grasp_point()[2]) < self.table_z + self.TURN_DOWN_Z:
                 self.lower_to(self.table_z + self.TURN_DOWN_Z)
+            self._raise_clear(self.clear_lift)  # and clear of the base, should the arm be pulled in
         self.turn_wrist(pitch)
 
     TURN_DOWN_Z = 0.16  # m above the surface: lowest grasp-centre height for turning the wrist back down
@@ -828,9 +836,11 @@ class StretchIO:
     look_yaw = None  # gripper yaw during head looks; None = by side (below)
     # Lift for the arm moves around a head look (retract, wrist turn) and where the arm waits after
     # it. None: the top (0.98), for tables, where a low wrist turn hits the table edge. On the floor
-    # FoldTask sets look_clear_lift: nothing to hit there but the cloth, and the trip to the top
-    # and back cost ~20 s per look (run 141711).
+    # FoldTask sets it from base_clear_lift (measure_base_clear_lift): high enough that the wrist can
+    # turn down with the arm pulled in without landing on the base, and no trip to the top and back
+    # (~20 s per look, run 141711). 0.20 here put the fingers on the base (run 20261202-104618).
     clear_lift = None
+    base_clear_lift = None  # measure_base_clear_lift: lowest lift for turning the wrist down with the arm in
 
     def aim_head(self, base_x, pan, tilt):
         """Stow the arm out of view, drive aside, aim the head."""
@@ -912,6 +922,39 @@ class StretchIO:
                     return rgb, K, R, t
             time.sleep(0.05)
         raise MotionError("no fresh camera image")
+
+    def measure_base_clear_lift(self, margin):
+        """Measure base_clear_lift: the lowest lift at which the wrist, pointing down with the arm
+        pulled in, stays `margin` above the robot's base. The base top comes from the URDF's
+        collision mesh, the gripper's lowest point from its collision meshes placed by TF (call with
+        the wrist pointing down). Below it, turning the wrist down with the arm in puts the fingers
+        on the base (at lift 0.20 they hang ~11 cm below the base top). Returns None (and leaves
+        base_clear_lift None) without a URDF or TF."""
+        t_end = time.time() + 3.0
+        while self._urdf is None and time.time() < t_end:
+            time.sleep(0.05)
+        if self._urdf is None:
+            self.log.warn("no /robot_description: cannot measure the base clearance; arm moves around looks go to the top")
+            return None
+        base = RM.collision_points(self._urdf, links={self.base_frame}).get(self.base_frame)
+        grip = RM.collision_points(self._urdf, links=RM.gripper_link)
+        pts = []
+        for link, v in grip.items():
+            try:
+                R, t = self.lookup(self.base_frame, link)
+            except Exception:  # noqa: BLE001  (a link not in TF: skip it)
+                continue
+            pts.append(v @ R.T + t)
+        if base is None or not pts:
+            self.log.warn("URDF has no base / gripper collision meshes: cannot measure the base clearance")
+            return None
+        lift, base_top, drop = RM.clear_lift(base, np.vstack(pts), self.joint("joint_lift"), margin)
+        lift = float(np.clip(lift, self.lift_range[0], self.lift_range[1]))
+        self.base_clear_lift = lift
+        self.log.info(f"base clearance: base top {base_top:.3f} m, gripper {drop:.3f} m below the lift pointing down "
+                      f"-> turn the wrist down at lift >= {lift:.3f} (margin {margin:.3f})")
+        self.ev("base_clear_lift", lift=lift, base_top=base_top, drop=drop, margin=margin)
+        return lift
 
     def after_look(self):
         """Arm back to grasping after a head look: the work pose (lift at the top), or on the floor
@@ -998,7 +1041,7 @@ class FoldTask:
         self.aim_looks, self.look_target = p("aim_looks"), tuple(p("look_target"))
         self.look_bx, self.look_bx_low, self.low_z = p("look_base_x"), p("look_base_x_low"), p("low_surface_z")
         self.look_mode, self.front_ty, self.front_lift = p("look_mode"), p("front_look_target_y"), p("front_look_lift")
-        self.look_clear_lift = p("look_clear_lift")
+        self.base_clearance = p("base_clearance")
         self.hover_floor = p("hover_floor")
         self.view = V.ViewState()
         self.view_snap = None  # name of the next view snapshot to save (set on behaviour-tree step ends)
@@ -1196,6 +1239,8 @@ class FoldTask:
             self.log.info("grasp centre reach out from the base centre: " + ", ".join(
                 f"pitch {pp:.2f}: {a:.3f}-{b:.3f} m" for pp, (a, b) in spans.items()))
         io.work_pose()
+        if self.table_z < self.low_z:
+            io.measure_base_clear_lift(self.base_clearance)
         return True
 
     def touch_down(self):
@@ -1424,7 +1469,8 @@ class FoldTask:
             low = self.table_z < self.low_z
             self.io.look_lift = self.front_lift if low else 0.80
             self.io.look_yaw = 1.57 if low else None
-            self.io.clear_lift = max(self.look_clear_lift, self.front_lift) if low else None
+            self.io.clear_lift = max(self.io.base_clear_lift, self.front_lift) \
+                if low and self.io.base_clear_lift is not None else None
             pan = math.atan2(self.front_ty - h[1], 0.0 - h[0])
             tilt = -math.atan2(h[2] - self.table_z, math.hypot(h[0], self.front_ty - h[1]))
             return [(0.0, float(pan), float(np.clip(tilt, -1.45, 0.0)))]
@@ -2298,7 +2344,9 @@ class FoldNode(Node):
         dp("look_mode", "sides")  # "sides": two looks from base_x +-look_base_x | "front": one look from the
         #                          parking spot (no driving: no odometry drift between looking and grasping)
         dp("front_look_target_y", -0.52)  # aim point (plan y) of the front look
-        dp("look_clear_lift", 0.20)  # floor, front looks: lift for the arm moves around a look and after it (not the top)
+        # m between the base top and the gripper's lowest point when the wrist turns down with the arm
+        # pulled in (floor looks); the lift for it comes from the URDF and TF (measure_base_clear_lift)
+        dp("base_clearance", 0.05)
         dp("hover_floor", 0.06)  # m: grasp-centre height above the floor for approaching and leaving a grasp/place
         dp("front_look_lift", 0.20)  # arm height for a front look at a low surface: low, so it hides less of the cloth
         dp("align_base", True)  # AlignToTable: square up to the table edge and close the gap before folding
