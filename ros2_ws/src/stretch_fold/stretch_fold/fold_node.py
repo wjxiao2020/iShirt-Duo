@@ -2207,9 +2207,10 @@ class FoldTask:
         pts = G.mask_points(mask, *self.grid)
         return float(np.min(np.linalg.norm(pts - np.asarray(xy), axis=1))) if len(pts) else float("inf")
 
-    # m: a grasp must be at least this far onto the flap it folds. This small shirt's cuff is only ~5
-    # cm past the sleeve's fold line; the bad snap in run 20261202-122652 was < 1 cm from it.
-    FLAP_MIN = 0.015
+    # m: a grasp must be at least this far onto the flap it folds. The bad snap in run
+    # 20261202-122652 was < 1 cm from the sleeve's fold line; a good cuff grasp on this small shirt's
+    # second sleeve (run 20261202-131505, model fit 0.94) was only 1.3-1.4 cm onto it.
+    FLAP_MIN = 0.01
     EDGE_INSET = 0.02  # m: a grasp on the cloth's edge moves this far inside (1 cm missed the cuff, run 20261202-122652)
 
     @staticmethod
