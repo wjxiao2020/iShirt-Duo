@@ -136,8 +136,9 @@
   "table_measured": null
  },
  "label": {
-  "success": null,
-  "notes": ""
+  "success": false,
+  "notes": "Stopped before moving: shirt 3 cm from the base's side (needs 8 cm). No grasps.",
+  "labelled": "2026-12-02T12:10:23-05:00"
  },
  "ended": "2026-12-02T12:10:12-05:00",
  "wall_s": 33.4
