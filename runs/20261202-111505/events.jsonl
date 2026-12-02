@@ -1,0 +1,352 @@
+{"t": 0.012, "kind": "run_start"}
+{"t": 0.241, "kind": "bt", "node": "PositionMode", "phase": "start"}
+{"t": 1.764, "kind": "bt", "node": "PositionMode", "phase": "end", "result": "SUCCESS", "error": null}
+{"t": 1.842, "kind": "bt", "node": "AnchorHere", "phase": "start"}
+{"t": 1.846, "kind": "reanchor", "origin_in_odom": [1.8668866372055286e-05, 6.630712645616654e-10, 1.473613164551806e-05]}
+{"t": 1.846, "kind": "bt", "node": "AnchorHere", "phase": "end", "result": "SUCCESS", "error": null}
+{"t": 2.042, "kind": "bt", "node": "CalibrateGripper", "phase": "start"}
+{"t": 2.042, "kind": "bt", "node": "CalibrateGripper", "phase": "end", "result": "SUCCESS", "error": null}
+{"t": 2.042, "kind": "bt", "node": "MeasureTable", "phase": "start"}
+{"t": 2.044, "kind": "table_measurement", "source": "param", "z": 0.0}
+{"t": 2.044, "kind": "bt", "node": "MeasureTable", "phase": "end", "result": "SUCCESS", "error": null}
+{"t": 2.242, "kind": "bt", "node": "AlignToTable", "phase": "start"}
+{"t": 2.242, "kind": "bt", "node": "AlignToTable", "phase": "end", "result": "SUCCESS", "error": null}
+{"t": 2.242, "kind": "bt", "node": "CalibrateReach", "phase": "start"}
+{"t": 6.81, "kind": "cmd", "joints": {"joint_lift": 0.98}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 4.55}
+{"t": 7.934, "kind": "cmd", "joints": {"joint_wrist_pitch": -1.05, "joint_wrist_yaw": 0.0, "joint_wrist_roll": 0.0}, "duration": 1.5, "status": 4, "error_code": 0, "dt": 0.45}
+{"t": 8.287, "kind": "wrist_pitch", "pitch": -1.05, "off": [-0.04679993936053709, -0.2563195900186411, -0.1059113394650203]}
+{"t": 8.287, "kind": "reach_offset", "pitch": -1.05, "off": [-0.04679993936053709, -0.2563195900186411, -0.1059113394650203], "spans": {"-1.05": [0.2563195900186411, 0.776319590018641]}}
+{"t": 8.946, "kind": "cmd", "joints": {"joint_lift": 0.98, "joint_wrist_pitch": -1.57, "joint_wrist_yaw": 0.0, "joint_wrist_roll": 0.0, "joint_head_pan": -1.57, "joint_head_tilt": -0.9}, "duration": 1.5, "status": 4, "error_code": 0, "dt": 0.63}
+{"t": 9.31, "kind": "base_clear_lift", "lift": 0.34323913976430304, "base_top": 0.17099720239639282, "drop": 0.12224193736791023, "margin": 0.05}
+{"t": 9.31, "kind": "bt", "node": "CalibrateReach", "phase": "end", "result": "SUCCESS", "error": null}
+{"t": 9.442, "kind": "bt", "node": "TouchDown", "phase": "start"}
+{"t": 9.442, "kind": "bt", "node": "TouchDown", "phase": "end", "result": "SUCCESS", "error": null}
+{"t": 9.641, "kind": "bt", "node": "Perceive", "phase": "start"}
+{"t": 9.644, "kind": "looks", "looks": [[0.0, -1.5882520696102989, -1.1902588783297148]], "table_z": 0.0}
+{"t": 9.685, "kind": "cmd", "joints": {"joint_wrist_pitch": -1.57, "joint_wrist_yaw": 0.0}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 0.02}
+{"t": 11.49, "kind": "cmd", "joints": {"joint_wrist_pitch": 0.0, "joint_wrist_yaw": 1.57}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 1.53}
+{"t": 11.806, "kind": "cmd", "joints": {"joint_head_pan": -1.5882520696102989, "joint_head_tilt": -1.1902588783297148}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 0.04}
+{"t": 18.213, "kind": "cmd", "joints": {"joint_lift": 0.2}, "duration": 5.200032936358183, "status": 4, "error_code": 0, "dt": 5.63, "speed": {"joint_lift": 0.15}}
+{"t": 19.595, "kind": "capture", "name": "cap001", "obs": 1, "look": 0, "purpose": "perceive"}
+{"t": 19.824, "kind": "segment", "obs": 1, "look": 0, "table_px": 724806, "cloth_px": 77153, "table_lab": [25.88235294117647, 127.0, 128.0], "thr": 33.75}
+{"t": 19.847, "kind": "level_camera", "obs": 1, "look": 0, "correction_deg": -0.31467694403893304}
+{"t": 21.577, "kind": "cmd", "joints": {"joint_lift": 0.34323913976430304}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 1.53}
+{"t": 23.83, "kind": "cmd", "joints": {"joint_wrist_pitch": -1.57, "joint_wrist_yaw": 0.0, "joint_wrist_roll": 0.0, "joint_head_pan": -1.57, "joint_head_tilt": -0.9}, "duration": 1.5, "status": 4, "error_code": 0, "dt": 1.48}
+{"t": 24.59, "kind": "perceive", "obs": 1, "landmarks": {"hem_left": [0.15999999999999992, -0.738], "hem_right": [-0.22100000000000009, -0.7829999999999999], "sleeve_left_end": [0.15074999999999997, -0.31116666666666665], "sleeve_right_end": [-0.3181785714285715, -0.3580714285714286], "sleeve_left_top": [0.15999999999999995, -0.28499999999999986], "sleeve_right_top": [-0.326, -0.3389999999999999], "shoulder_left": [0.06999999999999995, -0.2759999999999999], "shoulder_right": [-0.257, -0.2729999999999999], "armpit_left": [0.11200000000000002, -0.41999999999999993], "armpit_right": [-0.245, -0.45299999999999996], "collar_center": [-0.07100000000000006, -0.33899999999999997], "sleeve_left_high": [0.15074999999999997, -0.31116666666666665], "sleeve_left_low": [0.15074999999999997, -0.31116666666666665], "sleeve_right_high": [-0.3181785714285715, -0.3580714285714286], "sleeve_right_low": [-0.3181785714285715, -0.3580714285714286]}, "mask_cells": 20681, "angle_deg": -175.0, "template_iou": 0.7412879262134302}
+{"t": 24.597, "kind": "bt", "node": "Perceive", "phase": "end", "result": "SUCCESS", "error": null}
+{"t": 24.642, "kind": "bt", "node": "Plan", "phase": "start"}
+{"t": 24.645, "kind": "side_stance", "pose": [-0.5002445023915347, -0.5605091931958505, 1.68836190093254], "turn": [-0.566446375603643, 0.0], "far": 0.635923798176876}
+{"t": 24.645, "kind": "plan", "steps": [{"label": "1/5 Right sleeve in", "grasp": [0.15999999999999995, -0.28499999999999986], "fold": 0, "stance": "front"}, {"label": "2/5 Left sleeve in", "grasp": [-0.326, -0.3389999999999999], "fold": 1, "stance": "front"}, {"label": "3/5 Left shoulder onto the right shoulder", "grasp": [-0.24034411909880363, -0.2861370328234788], "fold": 2, "stance": "side"}, {"label": "4/5 Left hem corner onto the right hem corner", "grasp": [-0.2078629671765212, -0.7663441190988035], "fold": 2, "stance": "side"}, {"label": "5/5 Collar down to the hem", "grasp": [0.01321442714094366, -0.3129154831266563], "fold": 3, "stance": "side"}], "folds": [[[0.11200000000000002, -0.41999999999999993], [0.06999999999999995, -0.2759999999999999], [0.15999999999999995, -0.28499999999999986]], [[-0.245, -0.45299999999999996], [-0.257, -0.2729999999999999], [-0.326, -0.3389999999999999]], [[-0.030500000000000083, -0.7605], [-0.14779493592391824, 0.2325971241558421], [-0.24973929925400518, -0.5396739329827565]], [[-1.0523364234098473, -0.6344688689066746], [0.9338578249018369, -0.3998789970588383], [-0.08797859850801028, -0.2738478659655129]]]}
+{"t": 24.648, "kind": "bt", "node": "Plan", "phase": "end", "result": "SUCCESS", "error": null}
+{"t": 24.843, "kind": "bt", "node": "CheckReach", "phase": "start"}
+{"t": 24.845, "kind": "bt", "node": "CheckReach", "phase": "end", "result": "SUCCESS", "error": null}
+{"t": 25.041, "kind": "bt", "node": "PickPlace", "phase": "start"}
+{"t": 25.047, "kind": "grasp_choice", "step": "1/5 Right sleeve in", "attempt": 1, "planned": [0.15999999999999995, -0.28499999999999986], "chosen": [0.15100000000000002, -0.2909999999999999], "target": [0.009764799999999907, -0.33219360000000003], "low": false}
+{"t": 25.05, "kind": "pick_place", "step": "1/5 Right sleeve in", "step_kind": "step", "grasp": [0.15100000000000002, -0.2909999999999999], "target": [0.009764799999999907, -0.33219360000000003], "goal": [-0.009435200000000091, -0.3377936], "n_grasp": 1, "n_goal": 1, "z_grasp": 0.004, "place_z": 0.025, "traj": "smooth", "low": true, "pitch": -1.57, "place_pitch": -1.57}
+{"t": 26.951, "kind": "cmd", "joints": {"wrist_extension": 0.16805731951238273, "joint_wrist_pitch": -1.57, "joint_wrist_yaw": 0.0, "joint_wrist_roll": 0.0}, "duration": 1.5903467355579242, "status": 4, "error_code": 0, "dt": 1.88}
+{"t": 30.32, "kind": "cmd", "joints": {"translate_mobile_base": 0.19641723207571504}, "duration": 2.455215400946438, "status": 4, "error_code": 0, "dt": 2.89, "speed": {"translate_mobile_base": 0.08}}
+{"t": 32.518, "kind": "cmd", "joints": {"joint_lift": 0.18974677551024874}, "duration": 1.5903467355579242, "status": 4, "error_code": 0, "dt": 1.62}
+{"t": 33.212, "kind": "cmd", "joints": {"wrist_extension": 0.16762390320773954, "joint_lift": 0.1899121234730573}, "duration": 1.0, "status": 4, "error_code": 0, "dt": 0.02}
+{"t": 34.116, "kind": "cmd", "joints": {"translate_mobile_base": -0.007879831507813365}, "duration": 1.0, "status": 4, "error_code": 0, "dt": 0.33, "speed": {"translate_mobile_base": 0.08}}
+{"t": 35.079, "kind": "cmd", "joints": {"joint_lift": 0.16389328257592625}, "duration": 1.0, "status": 4, "error_code": 0, "dt": 0.39}
+{"t": 36.625, "kind": "cmd", "joints": {"joint_lift": 0.1339130178960978}, "duration": 1.4887644354057343, "status": 4, "error_code": 0, "dt": 0.87, "speed": {"joint_lift": 0.02}}
+{"t": 37.581, "kind": "at_grasp", "step": "1/5 Right sleeve in", "planned": [0.15100000000000002, -0.2909999999999999, 0.004], "measured": [0.15164879133562825, -0.2897682463934203, 0.003958465602197759], "base": [0.18849906537936864, 0.0002718728946990531, 0.00041138702115619066], "descent": "reached"}
+{"t": 39.451, "kind": "cmd", "joints": {"joint_gripper_finger_left": -0.3}, "duration": 0.8, "status": 4, "error_code": 0, "dt": 1.85}
+{"t": 40.314, "kind": "gripper_frame", "name": "grip001_closed", "step": "1/5 Right sleeve in", "phase": "closed"}
+{"t": 40.659, "kind": "cmd", "joints": {"joint_lift": 0.15388840632506712}, "duration": 1.0, "status": 4, "error_code": 0, "dt": 0.32}
+{"t": 42.752, "kind": "cmd", "joints": {"translate_mobile_base": -0.0801986252797256, "wrist_extension": 0.1909851521415231, "joint_lift": 0.1799801234730573}, "duration": 1.0930479445445502, "status": 4, "error_code": 0, "dt": 1.52, "speed": {"translate_mobile_base": 0.07337155307779537, "wrist_extension": 0.021362894814509988, "joint_lift": 0.023669430159943383}}
+{"t": 44.692, "kind": "cmd", "joints": {"translate_mobile_base": -0.0804177290919272, "wrist_extension": 0.21433128234713292, "joint_lift": 0.1649121234730573}, "duration": 1.0635807564882824, "status": 4, "error_code": 0, "dt": 1.46, "speed": {"translate_mobile_base": 0.07561036489363482, "wrist_extension": 0.021916166672295963, "joint_lift": 0.014239183931796778}}
+{"t": 45.29, "kind": "cmd", "joints": {"wrist_extension": 0.21442723483402695, "joint_wrist_pitch": -1.57, "joint_wrist_yaw": 0.0, "joint_wrist_roll": 0.0}, "duration": 1.00434141017584, "status": 4, "error_code": 0, "dt": 0.02}
+{"t": 45.584, "kind": "cmd", "joints": {"joint_lift": 0.1649121234730573}, "duration": 1.00434141017584, "status": 4, "error_code": 0, "dt": 0.02}
+{"t": 45.878, "kind": "cmd", "joints": {"joint_lift": 0.15494382021476294}, "duration": 1.0, "status": 4, "error_code": 0, "dt": 0.02, "speed": {"joint_lift": 0.02}}
+{"t": 48.443, "kind": "cmd", "joints": {"joint_gripper_finger_left": 0.5}, "duration": 1.5, "status": 4, "error_code": 0, "dt": 1.69}
+{"t": 48.695, "kind": "release", "step": "1/5 Right sleeve in", "at": [-0.007217319150833539, -0.33769108747579796, 0.024997195624525376], "goal_err_cm": 0.22}
+{"t": 49.212, "kind": "cmd", "joints": {"joint_lift": 0.18994610104315854}, "duration": 1.0, "status": 4, "error_code": 0, "dt": 0.5}
+{"t": 49.864, "kind": "bt", "node": "PickPlace", "phase": "end", "result": "SUCCESS", "error": null}
+{"t": 50.043, "kind": "bt", "node": "Verify", "phase": "start"}
+{"t": 51.676, "kind": "cmd", "joints": {"joint_lift": 0.34323913976430304}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 1.61}
+{"t": 54.583, "kind": "cmd", "joints": {"wrist_extension": 0.01, "joint_wrist_pitch": -1.57, "joint_wrist_yaw": 0.0}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 2.23}
+{"t": 55.785, "kind": "cmd", "joints": {"translate_mobile_base": -0.0278609215175892}, "duration": 1.0, "status": 4, "error_code": 0, "dt": 0.73, "speed": {"translate_mobile_base": 0.15}}
+{"t": 57.825, "kind": "cmd", "joints": {"joint_wrist_pitch": 0.0, "joint_wrist_yaw": 1.57}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 1.47}
+{"t": 58.239, "kind": "cmd", "joints": {"joint_head_pan": -1.5882520696102989, "joint_head_tilt": -1.1902588783297148}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 0.04}
+{"t": 60.371, "kind": "cmd", "joints": {"joint_lift": 0.2}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 1.35, "speed": {"joint_lift": 0.15}}
+{"t": 61.599, "kind": "capture", "name": "cap002", "obs": 2, "look": 0, "purpose": "verify"}
+{"t": 61.824, "kind": "segment", "obs": 2, "look": 0, "table_px": 717793, "cloth_px": 77643, "table_lab": [25.49019607843137, 127.0, 128.0], "thr": 33.75}
+{"t": 61.839, "kind": "level_camera", "obs": 2, "look": 0, "correction_deg": -0.21083113025144312}
+{"t": 63.541, "kind": "cmd", "joints": {"joint_lift": 0.34323913976430304}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 1.53}
+{"t": 65.744, "kind": "cmd", "joints": {"joint_wrist_pitch": -1.57, "joint_wrist_yaw": 0.0, "joint_wrist_roll": 0.0, "joint_head_pan": -1.57, "joint_head_tilt": -0.9}, "duration": 1.5, "status": 4, "error_code": 0, "dt": 1.52}
+{"t": 66.214, "kind": "verify", "step": "1/5 Right sleeve in", "obs": 2, "observed_iou": 0.8326748675585884, "final": false}
+{"t": 66.214, "kind": "bt", "node": "Verify", "phase": "end", "result": "SUCCESS", "error": null}
+{"t": 66.242, "kind": "bt", "node": "CheckReach", "phase": "start"}
+{"t": 66.244, "kind": "bt", "node": "CheckReach", "phase": "end", "result": "SUCCESS", "error": null}
+{"t": 66.244, "kind": "bt", "node": "PickPlace", "phase": "start"}
+{"t": 66.328, "kind": "cmd", "joints": {"joint_wrist_pitch": -1.57, "joint_wrist_yaw": 0.0}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 0.06}
+{"t": 70.486, "kind": "cmd", "joints": {"translate_mobile_base": -0.3259789889051598}, "duration": 2.173193259367732, "status": 4, "error_code": 0, "dt": 3.88, "speed": {"translate_mobile_base": 0.15}}
+{"t": 72.584, "kind": "cmd", "joints": {"joint_wrist_pitch": 0.0, "joint_wrist_yaw": 1.57}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 1.52}
+{"t": 73.329, "kind": "cmd", "joints": {"joint_head_pan": -1.1222302498816796, "joint_head_tilt": -1.1530898663447668}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 0.37}
+{"t": 75.685, "kind": "cmd", "joints": {"joint_lift": 0.2}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 1.38, "speed": {"joint_lift": 0.15}}
+{"t": 76.925, "kind": "capture", "name": "cap003", "obs": 3, "look": 0, "purpose": "pre_grasp"}
+{"t": 77.158, "kind": "segment", "obs": 3, "look": 0, "table_px": 758027, "cloth_px": 79812, "table_lab": [25.88235294117647, 127.0, 130.0], "thr": 34.5}
+{"t": 77.17, "kind": "level_camera", "obs": 3, "look": 0, "correction_deg": -0.8480170571561546}
+{"t": 77.32, "kind": "arm_masked", "obs": 3, "look": 0, "cells": 1}
+{"t": 78.879, "kind": "cmd", "joints": {"joint_lift": 0.34323913976430304}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 1.54}
+{"t": 80.979, "kind": "cmd", "joints": {"joint_wrist_pitch": -1.57, "joint_wrist_yaw": 0.0, "joint_wrist_roll": 0.0, "joint_head_pan": -1.57, "joint_head_tilt": -0.9}, "duration": 1.5, "status": 4, "error_code": 0, "dt": 1.53}
+{"t": 82.594, "kind": "realign", "why": "2/5 Left sleeve in: pre-grasp", "dx": -0.06100000000000001, "dy": 0.015999999999999938, "dyaw": -0.03490658503988659, "iou_before": 0.6433693886445581, "iou_after": 0.8659195247096948, "shift": 0.06306346010171024, "applied": true}
+{"t": 82.6, "kind": "grasp_choice", "step": "2/5 Left sleeve in", "attempt": 1, "planned": [-0.38050270392360197, -0.3140050678864917], "chosen": [-0.38000000000000006, -0.32399999999999995], "target": [-0.23397046250265938, -0.31937492872130885], "low": false}
+{"t": 82.605, "kind": "pick_place", "step": "2/5 Left sleeve in", "step_kind": "step", "grasp": [-0.38000000000000006, -0.32399999999999995], "target": [-0.23397046250265938, -0.31937492872130885], "goal": [-0.2139804862209369, -0.31874180293904036], "n_grasp": 1, "n_goal": 1, "z_grasp": 0.004, "place_z": 0.025, "traj": "smooth", "low": true, "pitch": -1.57, "place_pitch": -1.57}
+{"t": 84.771, "kind": "cmd", "joints": {"wrist_extension": 0.20167254424922873, "joint_wrist_pitch": -1.57, "joint_wrist_yaw": 0.0, "joint_wrist_roll": 0.0}, "duration": 1.4914626581210966, "status": 4, "error_code": 0, "dt": 2.14}
+{"t": 85.591, "kind": "cmd", "joints": {"translate_mobile_base": -0.00896068435663682}, "duration": 1.0, "status": 4, "error_code": 0, "dt": 0.34, "speed": {"translate_mobile_base": 0.08}}
+{"t": 87.677, "kind": "cmd", "joints": {"joint_lift": 0.18974178790689875}, "duration": 1.4914626581210966, "status": 4, "error_code": 0, "dt": 1.61}
+{"t": 88.374, "kind": "cmd", "joints": {"wrist_extension": 0.20163708039780331, "joint_lift": 0.18989338509863396}, "duration": 1.0, "status": 4, "error_code": 0, "dt": 0.02}
+{"t": 89.174, "kind": "cmd", "joints": {"translate_mobile_base": -0.009079919768850607}, "duration": 1.0, "status": 4, "error_code": 0, "dt": 0.33, "speed": {"translate_mobile_base": 0.08}}
+{"t": 90.061, "kind": "cmd", "joints": {"joint_lift": 0.16391150195352566}, "duration": 1.0, "status": 4, "error_code": 0, "dt": 0.41}
+{"t": 91.511, "kind": "cmd", "joints": {"joint_lift": 0.13391690064319917}, "duration": 1.490653050401576, "status": 4, "error_code": 0, "dt": 0.88, "speed": {"joint_lift": 0.02}}
+{"t": 92.566, "kind": "at_grasp", "step": "2/5 Left sleeve in", "planned": [-0.38000000000000006, -0.32399999999999995, 0.004], "measured": [-0.3793136266343567, -0.3229643550296193, 0.004047210263568025], "base": [-0.3436531169814549, 0.0006457934642577979, 0.00021303146168344243], "descent": "reached"}
+{"t": 94.366, "kind": "cmd", "joints": {"joint_gripper_finger_left": -0.3}, "duration": 0.8, "status": 4, "error_code": 0, "dt": 1.78}
+{"t": 95.129, "kind": "gripper_frame", "name": "grip002_closed", "step": "2/5 Left sleeve in", "phase": "closed"}
+{"t": 95.456, "kind": "cmd", "joints": {"joint_lift": 0.15389433222437998}, "duration": 1.0, "status": 4, "error_code": 0, "dt": 0.3}
+{"t": 97.628, "kind": "cmd", "joints": {"translate_mobile_base": 0.08300434520386046, "joint_lift": 0.1798087994201898}, "duration": 1.086807851695318, "status": 4, "error_code": 0, "dt": 1.5, "speed": {"translate_mobile_base": 0.07637444381210672, "joint_lift": 0.023690629161581572}}
+{"t": 99.719, "kind": "cmd", "joints": {"translate_mobile_base": 0.08309356874899715, "joint_lift": 0.16489338509863397}, "duration": 1.0572162729832704, "status": 4, "error_code": 0, "dt": 1.51, "speed": {"translate_mobile_base": 0.07859656616382034, "joint_lift": 0.014121919325328403}}
+{"t": 100.314, "kind": "cmd", "joints": {"wrist_extension": 0.19666059210304215, "joint_wrist_pitch": -1.57, "joint_wrist_yaw": 0.0, "joint_wrist_roll": 0.0}, "duration": 1.0110765477195935, "status": 4, "error_code": 0, "dt": 0.02}
+{"t": 101.008, "kind": "cmd", "joints": {"joint_lift": 0.16489338509863397}, "duration": 1.0110765477195935, "status": 4, "error_code": 0, "dt": 0.02}
+{"t": 101.302, "kind": "cmd", "joints": {"joint_lift": 0.15491832226349825}, "duration": 1.0, "status": 4, "error_code": 0, "dt": 0.02, "speed": {"joint_lift": 0.02}}
+{"t": 103.834, "kind": "cmd", "joints": {"joint_gripper_finger_left": 0.5}, "duration": 1.5, "status": 4, "error_code": 0, "dt": 1.66}
+{"t": 104.086, "kind": "release", "step": "2/5 Left sleeve in", "at": [-0.21351105423831984, -0.31888360731216137, 0.025025735341159153], "goal_err_cm": 0.05}
+{"t": 104.641, "kind": "cmd", "joints": {"joint_lift": 0.18991089506189482}, "duration": 1.0, "status": 4, "error_code": 0, "dt": 0.53}
+{"t": 105.195, "kind": "bt", "node": "PickPlace", "phase": "end", "result": "SUCCESS", "error": null}
+{"t": 105.242, "kind": "bt", "node": "Verify", "phase": "start"}
+{"t": 106.852, "kind": "cmd", "joints": {"joint_lift": 0.34323913976430304}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 1.59}
+{"t": 109.576, "kind": "cmd", "joints": {"wrist_extension": 0.01, "joint_wrist_pitch": -1.57, "joint_wrist_yaw": 0.0}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 2.05}
+{"t": 112.534, "kind": "cmd", "joints": {"translate_mobile_base": 0.17759158572948544}, "duration": 1.1839439048632363, "status": 4, "error_code": 0, "dt": 2.39, "speed": {"translate_mobile_base": 0.15}}
+{"t": 114.571, "kind": "cmd", "joints": {"joint_wrist_pitch": 0.0, "joint_wrist_yaw": 1.57}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 1.46}
+{"t": 114.965, "kind": "cmd", "joints": {"joint_head_pan": -1.5882520696102989, "joint_head_tilt": -1.1902588783297148}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 0.02}
+{"t": 117.144, "kind": "cmd", "joints": {"joint_lift": 0.2}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 1.41, "speed": {"joint_lift": 0.15}}
+{"t": 118.282, "kind": "capture", "name": "cap004", "obs": 4, "look": 0, "purpose": "verify"}
+{"t": 118.5, "kind": "segment", "obs": 4, "look": 0, "table_px": 720253, "cloth_px": 69645, "table_lab": [28.627450980392158, 128.0, 128.0], "thr": 33.75}
+{"t": 118.517, "kind": "level_camera", "obs": 4, "look": 0, "correction_deg": -0.20739514900141623}
+{"t": 120.216, "kind": "cmd", "joints": {"joint_lift": 0.34323913976430304}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 1.53}
+{"t": 122.414, "kind": "cmd", "joints": {"joint_wrist_pitch": -1.57, "joint_wrist_yaw": 0.0, "joint_wrist_roll": 0.0, "joint_head_pan": -1.57, "joint_head_tilt": -0.9}, "duration": 1.5, "status": 4, "error_code": 0, "dt": 1.52}
+{"t": 122.771, "kind": "verify", "step": "2/5 Left sleeve in", "obs": 4, "observed_iou": 0.8011288180610889, "final": false}
+{"t": 122.773, "kind": "bt", "node": "Verify", "phase": "end", "result": "SUCCESS", "error": null}
+{"t": 122.842, "kind": "bt", "node": "Reposition", "phase": "start"}
+{"t": 123.991, "kind": "realign", "why": "reposition: before the move", "dx": 0.004999999999999944, "dy": -0.015000000000000051, "dyaw": -0.12217304763960307, "iou_before": 0.7946233494822836, "iou_after": 0.8588019256538786, "shift": 0.015811388300841927, "applied": true}
+{"t": 124.0, "kind": "reposition_start", "pose": [-0.5573433591681456, -0.4963226896705302, 1.53128226825305], "turn": [-0.5377214219816985, 0.0], "problems": []}
+{"t": 130.053, "kind": "cmd", "joints": {"joint_lift": 0.98}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 6.03}
+{"t": 130.748, "kind": "cmd", "joints": {"joint_wrist_pitch": -1.57, "joint_wrist_yaw": 0.0}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 0.02}
+{"t": 134.312, "kind": "cmd", "joints": {"translate_mobile_base": -0.2688610073214134}, "duration": 1.7924067154760892, "status": 4, "error_code": 0, "dt": 3.29, "speed": {"translate_mobile_base": 0.15}}
+{"t": 138.183, "kind": "cmd", "joints": {"translate_mobile_base": -0.2688610073214134}, "duration": 1.7924067154760892, "status": 4, "error_code": 0, "dt": 3.3, "speed": {"translate_mobile_base": 0.15}}
+{"t": 140.706, "kind": "cmd", "joints": {"rotate_mobile_base": 0.7656669123186712}, "duration": 2.5522230410622377, "status": 4, "error_code": 0, "dt": 1.95}
+{"t": 143.32, "kind": "cmd", "joints": {"rotate_mobile_base": 0.7656669123186712}, "duration": 2.5522230410622377, "status": 4, "error_code": 0, "dt": 2.04}
+{"t": 149.02, "kind": "cmd", "joints": {"translate_mobile_base": -0.24930399236341003}, "duration": 1.6620266157560668, "status": 4, "error_code": 0, "dt": 3.11, "speed": {"translate_mobile_base": 0.15}}
+{"t": 152.703, "kind": "cmd", "joints": {"translate_mobile_base": -0.24930399236341003}, "duration": 1.6620266157560668, "status": 4, "error_code": 0, "dt": 3.11, "speed": {"translate_mobile_base": 0.15}}
+{"t": 153.261, "kind": "reposition_reached", "base": [-0.5604259901484103, -0.4959046625625924, 1.5209855915802564], "planned": [-0.5573433591681456, -0.4963226896705302, 1.53128226825305]}
+{"t": 153.261, "kind": "reanchor", "origin_in_odom": [-0.5604000135047982, -0.49591292035684553, 1.521000327711902]}
+{"t": 153.304, "kind": "cmd", "joints": {"joint_wrist_pitch": -1.57, "joint_wrist_yaw": 0.0}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 0.02}
+{"t": 155.072, "kind": "cmd", "joints": {"joint_wrist_pitch": 0.0, "joint_wrist_yaw": 1.57}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 1.5}
+{"t": 155.465, "kind": "cmd", "joints": {"joint_head_pan": -1.5882520696102989, "joint_head_tilt": -1.1902588783297148}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 0.02}
+{"t": 163.045, "kind": "cmd", "joints": {"joint_lift": 0.2}, "duration": 5.199966395137469, "status": 4, "error_code": 0, "dt": 5.6, "speed": {"joint_lift": 0.15}}
+{"t": 164.829, "kind": "capture", "name": "cap005", "obs": 5, "look": 0, "purpose": "reposition"}
+{"t": 165.038, "kind": "segment", "obs": 5, "look": 0, "table_px": 741381, "cloth_px": 66638, "table_lab": [32.94117647058823, 127.0, 130.0], "thr": 34.5}
+{"t": 165.053, "kind": "level_camera", "obs": 5, "look": 0, "correction_deg": 0.5991776482281942}
+{"t": 165.212, "kind": "arm_masked", "obs": 5, "look": 0, "cells": 90}
+{"t": 166.74, "kind": "cmd", "joints": {"joint_lift": 0.34323913976430304}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 1.51}
+{"t": 168.949, "kind": "cmd", "joints": {"joint_wrist_pitch": -1.57, "joint_wrist_yaw": 0.0, "joint_wrist_roll": 0.0, "joint_head_pan": -1.57, "joint_head_tilt": -0.9}, "duration": 1.5, "status": 4, "error_code": 0, "dt": 1.54}
+{"t": 170.649, "kind": "realign", "why": "reposition", "dx": 0.034999999999999934, "dy": 0.034999999999999934, "dyaw": 0.12217304763960307, "iou_before": 0.5777017906955817, "iou_after": 0.6640064223649415, "shift": 0.049497474683058235, "applied": true}
+{"t": 170.651, "kind": "bt", "node": "Reposition", "phase": "end", "result": "SUCCESS", "error": null}
+{"t": 170.842, "kind": "bt", "node": "CheckReach", "phase": "start"}
+{"t": 170.843, "kind": "bt", "node": "CheckReach", "phase": "end", "result": "SUCCESS", "error": null}
+{"t": 171.042, "kind": "bt", "node": "PickPlace", "phase": "start"}
+{"t": 171.11, "kind": "cmd", "joints": {"joint_wrist_pitch": -1.57, "joint_wrist_yaw": 0.0}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 0.02}
+{"t": 174.646, "kind": "cmd", "joints": {"translate_mobile_base": 0.26508546613547374}, "duration": 1.7672364409031582, "status": 4, "error_code": 0, "dt": 3.26, "speed": {"translate_mobile_base": 0.15}}
+{"t": 176.725, "kind": "cmd", "joints": {"joint_wrist_pitch": 0.0, "joint_wrist_yaw": 1.57}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 1.5}
+{"t": 177.745, "kind": "cmd", "joints": {"joint_head_pan": -2.0020965021590174, "joint_head_tilt": -1.1560951382842453}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 0.35}
+{"t": 179.675, "kind": "cmd", "joints": {"joint_lift": 0.2}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 1.36, "speed": {"joint_lift": 0.15}}
+{"t": 180.903, "kind": "capture", "name": "cap006", "obs": 6, "look": 0, "purpose": "pre_grasp"}
+{"t": 181.116, "kind": "segment", "obs": 6, "look": 0, "table_px": 732430, "cloth_px": 67800, "table_lab": [30.19607843137255, 127.0, 128.0], "thr": 33.75}
+{"t": 181.132, "kind": "level_camera", "obs": 6, "look": 0, "correction_deg": 0.6541917953378403}
+{"t": 182.812, "kind": "cmd", "joints": {"joint_lift": 0.34323913976430304}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 1.52}
+{"t": 184.974, "kind": "cmd", "joints": {"joint_wrist_pitch": -1.57, "joint_wrist_yaw": 0.0, "joint_wrist_roll": 0.0, "joint_head_pan": -1.57, "joint_head_tilt": -0.9}, "duration": 1.5, "status": 4, "error_code": 0, "dt": 1.49}
+{"t": 186.661, "kind": "realign", "why": "3/5 Left shoulder onto the right shoulder: pre-grasp", "dx": -0.02100000000000005, "dy": 0.03599999999999993, "dyaw": 0.06981317007977318, "iou_before": 0.6583516081871345, "iou_after": 0.7163796783833783, "shift": 0.04167733196834938, "applied": true}
+{"t": 186.665, "kind": "grasp_failure", "step": "3/5 Left shoulder onto the right shoulder", "reason": "off_cloth", "dist_cm": 16.2, "planned": [0.2308176432267293, -0.1745268376891347]}
+{"t": 186.666, "kind": "bt", "node": "PickPlace", "phase": "end", "result": "FAILURE", "error": "GraspMiss: grasp 16.2 cm from cloth"}
+{"t": 187.042, "kind": "bt", "node": "PickPlace", "phase": "start"}
+{"t": 187.045, "kind": "retry", "step": "3/5 Left shoulder onto the right shoulder", "attempt": 2}
+{"t": 187.086, "kind": "cmd", "joints": {"joint_wrist_pitch": -1.57, "joint_wrist_yaw": 0.0}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 0.02}
+{"t": 190.664, "kind": "cmd", "joints": {"translate_mobile_base": -0.2650399481030646}, "duration": 1.766932987353764, "status": 4, "error_code": 0, "dt": 3.3, "speed": {"translate_mobile_base": 0.15}}
+{"t": 192.621, "kind": "cmd", "joints": {"joint_wrist_pitch": 0.0, "joint_wrist_yaw": 1.57}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 1.48}
+{"t": 193.318, "kind": "cmd", "joints": {"joint_head_pan": -1.5882520696102989, "joint_head_tilt": -1.1902588783297148}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 0.02}
+{"t": 195.537, "kind": "cmd", "joints": {"joint_lift": 0.2}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 1.34, "speed": {"joint_lift": 0.15}}
+{"t": 196.763, "kind": "capture", "name": "cap007", "obs": 7, "look": 0, "purpose": "retry"}
+{"t": 196.968, "kind": "segment", "obs": 7, "look": 0, "table_px": 759509, "cloth_px": 62157, "table_lab": [27.45098039215686, 127.0, 131.0], "thr": 33.75}
+{"t": 196.984, "kind": "level_camera", "obs": 7, "look": 0, "correction_deg": 0.6356153691603198}
+{"t": 197.184, "kind": "arm_masked", "obs": 7, "look": 0, "cells": 232}
+{"t": 198.761, "kind": "cmd", "joints": {"joint_lift": 0.34323913976430304}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 1.55}
+{"t": 201.144, "kind": "cmd", "joints": {"joint_wrist_pitch": -1.57, "joint_wrist_yaw": 0.0, "joint_wrist_roll": 0.0, "joint_head_pan": -1.57, "joint_head_tilt": -0.9}, "duration": 1.5, "status": 4, "error_code": 0, "dt": 1.51}
+{"t": 201.607, "kind": "grasp_choice", "step": "3/5 Left shoulder onto the right shoulder", "attempt": 2, "planned": [0.2308176432267293, -0.1745268376891347], "chosen": [0.244, -0.22799999999999998], "target": [0.2832666866957713, -0.41946277216446737], "low": false}
+{"t": 201.629, "kind": "pick_place", "step": "3/5 Left shoulder onto the right shoulder", "step_kind": "step", "grasp": [0.244, -0.22799999999999998], "target": [0.2832666866957713, -0.41946277216446737], "goal": [0.2872848106888349, -0.43905498182995345], "n_grasp": 1, "n_goal": 0, "z_grasp": 0.004, "place_z": 0.025, "traj": "smooth", "low": true, "pitch": -1.57, "place_pitch": -1.57}
+{"t": 203.106, "kind": "cmd", "joints": {"wrist_extension": 0.10669293954135771, "joint_wrist_pitch": -1.57, "joint_wrist_yaw": 0.0, "joint_wrist_roll": 0.0}, "duration": 1.6842089616543814, "status": 4, "error_code": 0, "dt": 1.45}
+{"t": 207.852, "kind": "cmd", "joints": {"translate_mobile_base": 0.28924657264675413}, "duration": 3.6155821580844267, "status": 4, "error_code": 0, "dt": 4.07, "speed": {"translate_mobile_base": 0.08}}
+{"t": 210.05, "kind": "cmd", "joints": {"joint_lift": 0.18974145676487175}, "duration": 1.6842089616543814, "status": 4, "error_code": 0, "dt": 1.62}
+{"t": 210.752, "kind": "cmd", "joints": {"wrist_extension": 0.10740703886375713, "joint_lift": 0.18980252178112628}, "duration": 1.0, "status": 4, "error_code": 0, "dt": 0.02}
+{"t": 211.597, "kind": "cmd", "joints": {"translate_mobile_base": -0.005746508006579942}, "duration": 1.0, "status": 4, "error_code": 0, "dt": 0.27, "speed": {"translate_mobile_base": 0.08}}
+{"t": 212.578, "kind": "cmd", "joints": {"joint_lift": 0.16379747328316774}, "duration": 1.0, "status": 4, "error_code": 0, "dt": 0.4}
+{"t": 214.015, "kind": "cmd", "joints": {"joint_lift": 0.1338106736793838}, "duration": 1.4874649111891804, "status": 4, "error_code": 0, "dt": 0.86, "speed": {"joint_lift": 0.02}}
+{"t": 215.07, "kind": "at_grasp", "step": "3/5 Left shoulder onto the right shoulder", "planned": [0.244, -0.22799999999999998, 0.004], "measured": [0.24490659721909175, -0.2273814431603632, 0.003930345499319116], "base": [0.2838732612043391, 0.002509179030787903, 0.0011906352686580845], "descent": "reached"}
+{"t": 216.823, "kind": "cmd", "joints": {"joint_gripper_finger_left": -0.3}, "duration": 0.8, "status": 4, "error_code": 0, "dt": 1.73}
+{"t": 217.633, "kind": "gripper_frame", "name": "grip003_closed", "step": "3/5 Left shoulder onto the right shoulder", "phase": "closed"}
+{"t": 217.961, "kind": "cmd", "joints": {"joint_lift": 0.15378937002988224}, "duration": 1.0, "status": 4, "error_code": 0, "dt": 0.31}
+{"t": 220.226, "kind": "cmd", "joints": {"translate_mobile_base": 0.021493381617312, "wrist_extension": 0.21296507904084133, "joint_lift": 0.18711970071604}, "duration": 1.4087893959865496, "status": 4, "error_code": 0, "dt": 1.69, "speed": {"translate_mobile_base": 0.015256632168401988, "wrist_extension": 0.07493435266533936, "joint_lift": 0.023496339406482665}}
+{"t": 222.342, "kind": "cmd", "joints": {"translate_mobile_base": 0.022104511031370313, "wrist_extension": 0.3185281137819727, "joint_lift": 0.16480252178112628}, "duration": 1.375798300888583, "status": 4, "error_code": 0, "dt": 1.64, "speed": {"translate_mobile_base": 0.01606667999015098, "wrist_extension": 0.07666155604998019, "joint_lift": 0.016274754010117277}}
+{"t": 222.937, "kind": "cmd", "joints": {"wrist_extension": 0.3185620711518376, "joint_wrist_pitch": -1.57, "joint_wrist_yaw": 0.0, "joint_wrist_roll": 0.0}, "duration": 1.0159374000502588, "status": 4, "error_code": 0, "dt": 0.02}
+{"t": 223.231, "kind": "cmd", "joints": {"joint_lift": 0.16480252178112628}, "duration": 1.0159374000502588, "status": 4, "error_code": 0, "dt": 0.02}
+{"t": 223.525, "kind": "cmd", "joints": {"joint_lift": 0.154983590911052}, "duration": 1.0, "status": 4, "error_code": 0, "dt": 0.02, "speed": {"joint_lift": 0.02}}
+{"t": 226.07, "kind": "cmd", "joints": {"joint_gripper_finger_left": 0.5}, "duration": 1.5, "status": 4, "error_code": 0, "dt": 1.66}
+{"t": 226.321, "kind": "release", "step": "3/5 Left shoulder onto the right shoulder", "at": [0.2956947605609208, -0.4390242546942715, 0.024969885352122332], "goal_err_cm": 0.84}
+{"t": 226.847, "kind": "cmd", "joints": {"joint_lift": 0.19002175084104747}, "duration": 1.0, "status": 4, "error_code": 0, "dt": 0.5}
+{"t": 227.5, "kind": "bt", "node": "PickPlace", "phase": "end", "result": "SUCCESS", "error": null}
+{"t": 227.643, "kind": "bt", "node": "Verify", "phase": "start"}
+{"t": 229.285, "kind": "cmd", "joints": {"joint_lift": 0.34323913976430304}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 1.62}
+{"t": 232.873, "kind": "cmd", "joints": {"wrist_extension": 0.01, "joint_wrist_pitch": -1.57, "joint_wrist_yaw": 0.0}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 2.92}
+{"t": 237.317, "kind": "cmd", "joints": {"translate_mobile_base": -0.32709401055323906}, "duration": 2.1806267370215937, "status": 4, "error_code": 0, "dt": 3.87, "speed": {"translate_mobile_base": 0.15}}
+{"t": 239.423, "kind": "cmd", "joints": {"joint_wrist_pitch": 0.0, "joint_wrist_yaw": 1.57}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 1.53}
+{"t": 239.838, "kind": "cmd", "joints": {"joint_head_pan": -1.5882520696102989, "joint_head_tilt": -1.1902588783297148}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 0.04}
+{"t": 241.978, "kind": "cmd", "joints": {"joint_lift": 0.2}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 1.36, "speed": {"joint_lift": 0.15}}
+{"t": 243.21, "kind": "capture", "name": "cap008", "obs": 8, "look": 0, "purpose": "verify"}
+{"t": 243.419, "kind": "segment", "obs": 8, "look": 0, "table_px": 758089, "cloth_px": 49784, "table_lab": [32.94117647058823, 127.0, 131.0], "thr": 34.25}
+{"t": 243.435, "kind": "level_camera", "obs": 8, "look": 0, "correction_deg": 0.5839024424318978}
+{"t": 243.582, "kind": "arm_masked", "obs": 8, "look": 0, "cells": 31}
+{"t": 245.145, "kind": "cmd", "joints": {"joint_lift": 0.34323913976430304}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 1.54}
+{"t": 247.259, "kind": "cmd", "joints": {"joint_wrist_pitch": -1.57, "joint_wrist_yaw": 0.0, "joint_wrist_roll": 0.0, "joint_head_pan": -1.57, "joint_head_tilt": -0.9}, "duration": 1.5, "status": 4, "error_code": 0, "dt": 1.54}
+{"t": 247.611, "kind": "bt", "node": "Verify", "phase": "end", "result": "SUCCESS", "error": null}
+{"t": 247.643, "kind": "bt", "node": "CheckReach", "phase": "start"}
+{"t": 247.644, "kind": "bt", "node": "CheckReach", "phase": "end", "result": "SUCCESS", "error": null}
+{"t": 247.843, "kind": "bt", "node": "PickPlace", "phase": "start"}
+{"t": 247.908, "kind": "cmd", "joints": {"joint_wrist_pitch": -1.57, "joint_wrist_yaw": 0.0}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 0.04}
+{"t": 251.235, "kind": "cmd", "joints": {"translate_mobile_base": -0.24515326943038782}, "duration": 1.6343551295359189, "status": 4, "error_code": 0, "dt": 3.05, "speed": {"translate_mobile_base": 0.15}}
+{"t": 253.285, "kind": "cmd", "joints": {"joint_wrist_pitch": 0.0, "joint_wrist_yaw": 1.57}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 1.47}
+{"t": 254.045, "kind": "cmd", "joints": {"joint_head_pan": -1.1278052704360928, "joint_head_tilt": -1.15407679033533}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 0.39}
+{"t": 256.285, "kind": "cmd", "joints": {"joint_lift": 0.2}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 1.37, "speed": {"joint_lift": 0.15}}
+{"t": 257.764, "kind": "capture", "name": "cap009", "obs": 9, "look": 0, "purpose": "pre_grasp"}
+{"t": 257.98, "kind": "segment", "obs": 9, "look": 0, "table_px": 772825, "cloth_px": 55165, "table_lab": [34.509803921568626, 127.0, 130.0], "thr": 34.5}
+{"t": 257.995, "kind": "level_camera", "obs": 9, "look": 0, "correction_deg": 0.3568269207278474}
+{"t": 258.16, "kind": "arm_masked", "obs": 9, "look": 0, "cells": 206}
+{"t": 259.707, "kind": "cmd", "joints": {"joint_lift": 0.34323913976430304}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 1.53}
+{"t": 261.795, "kind": "cmd", "joints": {"joint_wrist_pitch": -1.57, "joint_wrist_yaw": 0.0, "joint_wrist_roll": 0.0, "joint_head_pan": -1.57, "joint_head_tilt": -0.9}, "duration": 1.5, "status": 4, "error_code": 0, "dt": 1.51}
+{"t": 263.503, "kind": "realign", "why": "4/5 Left hem corner onto the right hem corner: pre-grasp", "dx": 0.04899999999999991, "dy": 0.018999999999999937, "dyaw": -0.10471975511965978, "iou_before": 0.4822047818945063, "iou_after": 0.5819055477357666, "shift": 0.05255473337388355, "applied": true}
+{"t": 263.51, "kind": "grasp_failure", "step": "4/5 Left hem corner onto the right hem corner", "reason": "off_cloth", "dist_cm": 6.2, "planned": [-0.18153843159626565, -0.20230661627667781]}
+{"t": 263.511, "kind": "bt", "node": "PickPlace", "phase": "end", "result": "FAILURE", "error": "GraspMiss: grasp 6.2 cm from cloth"}
+{"t": 263.842, "kind": "bt", "node": "PickPlace", "phase": "start"}
+{"t": 263.844, "kind": "retry", "step": "4/5 Left hem corner onto the right hem corner", "attempt": 2}
+{"t": 263.885, "kind": "cmd", "joints": {"joint_wrist_pitch": -1.57, "joint_wrist_yaw": 0.0}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 0.02}
+{"t": 267.168, "kind": "cmd", "joints": {"translate_mobile_base": 0.24458988484730196}, "duration": 1.6305992323153464, "status": 4, "error_code": 0, "dt": 3.01, "speed": {"translate_mobile_base": 0.15}}
+{"t": 269.254, "kind": "cmd", "joints": {"joint_wrist_pitch": 0.0, "joint_wrist_yaw": 1.57}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 1.51}
+{"t": 269.651, "kind": "cmd", "joints": {"joint_head_pan": -1.5882520696102989, "joint_head_tilt": -1.1902588783297148}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 0.02}
+{"t": 271.816, "kind": "cmd", "joints": {"joint_lift": 0.2}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 1.39, "speed": {"joint_lift": 0.15}}
+{"t": 273.048, "kind": "capture", "name": "cap010", "obs": 10, "look": 0, "purpose": "retry"}
+{"t": 273.248, "kind": "segment", "obs": 10, "look": 0, "table_px": 758734, "cloth_px": 45739, "table_lab": [32.549019607843135, 127.0, 131.0], "thr": 34.5}
+{"t": 273.26, "kind": "level_camera", "obs": 10, "look": 0, "correction_deg": 0.5659881418698832}
+{"t": 273.418, "kind": "arm_masked", "obs": 10, "look": 0, "cells": 321}
+{"t": 274.969, "kind": "cmd", "joints": {"joint_lift": 0.34323913976430304}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 1.53}
+{"t": 277.154, "kind": "cmd", "joints": {"joint_wrist_pitch": -1.57, "joint_wrist_yaw": 0.0, "joint_wrist_roll": 0.0, "joint_head_pan": -1.57, "joint_head_tilt": -0.9}, "duration": 1.5, "status": 4, "error_code": 0, "dt": 1.5}
+{"t": 277.516, "kind": "grasp_choice", "step": "4/5 Left hem corner onto the right hem corner", "attempt": 2, "planned": [-0.18153843159626565, -0.20230661627667781], "chosen": [-0.15200000000000002, -0.31799999999999995], "target": [-0.14054405820131116, -0.4350480034868157], "low": false}
+{"t": 277.532, "kind": "pick_place", "step": "4/5 Left hem corner onto the right hem corner", "step_kind": "step", "grasp": [-0.15200000000000002, -0.31799999999999995], "target": [-0.14054405820131116, -0.4350480034868157], "goal": [-0.1385958894802558, -0.45495289330400135], "n_grasp": 1, "n_goal": 1, "z_grasp": 0.004, "place_z": 0.025, "traj": "smooth", "low": true, "pitch": -1.57, "place_pitch": -1.57}
+{"t": 279.727, "kind": "cmd", "joints": {"wrist_extension": 0.19977056753833816, "joint_wrist_pitch": -1.57, "joint_wrist_yaw": 0.0, "joint_wrist_roll": 0.0}, "duration": 1.5351647839342961, "status": 4, "error_code": 0, "dt": 2.15}
+{"t": 281.976, "kind": "cmd", "joints": {"translate_mobile_base": -0.10545741875668213}, "duration": 1.3182177344585266, "status": 4, "error_code": 0, "dt": 1.78, "speed": {"translate_mobile_base": 0.08}}
+{"t": 284.172, "kind": "cmd", "joints": {"joint_lift": 0.18973670023448408}, "duration": 1.5351647839342961, "status": 4, "error_code": 0, "dt": 1.61}
+{"t": 284.869, "kind": "cmd", "joints": {"wrist_extension": 0.19958151554766093, "joint_lift": 0.1899141333265663}, "duration": 1.0, "status": 4, "error_code": 0, "dt": 0.02}
+{"t": 285.689, "kind": "cmd", "joints": {"translate_mobile_base": -0.008891369938934232}, "duration": 1.0, "status": 4, "error_code": 0, "dt": 0.34, "speed": {"translate_mobile_base": 0.08}}
+{"t": 286.558, "kind": "cmd", "joints": {"joint_lift": 0.16389519050586207}, "duration": 1.0, "status": 4, "error_code": 0, "dt": 0.39}
+{"t": 288.01, "kind": "cmd", "joints": {"joint_lift": 0.1339280279566536}, "duration": 1.4878472757621968, "status": 4, "error_code": 0, "dt": 0.87, "speed": {"joint_lift": 0.02}}
+{"t": 289.064, "kind": "at_grasp", "step": "4/5 Left hem corner onto the right hem corner", "planned": [-0.15200000000000002, -0.31799999999999995, 0.004], "measured": [-0.1514153002461872, -0.31713707801252994, 0.00398460712063059], "base": [-0.11448237597507116, 0.0046761222763107135, -0.0035416505602054267], "descent": "reached"}
+{"t": 290.842, "kind": "cmd", "joints": {"joint_gripper_finger_left": -0.3}, "duration": 0.8, "status": 4, "error_code": 0, "dt": 1.76}
+{"t": 291.651, "kind": "gripper_frame", "name": "grip004_closed", "step": "4/5 Left hem corner onto the right hem corner", "phase": "closed"}
+{"t": 291.981, "kind": "cmd", "joints": {"joint_lift": 0.1538466552215977}, "duration": 1.0, "status": 4, "error_code": 0, "dt": 0.31}
+{"t": 293.844, "kind": "cmd", "joints": {"translate_mobile_base": 0.006957502262961959, "wrist_extension": 0.2680366829485116, "joint_lift": 0.1755552262281343}, "duration": 1.0, "status": 4, "error_code": 0, "dt": 1.19, "speed": {"translate_mobile_base": 0.006957502262961959, "wrist_extension": 0.06846868260790476, "joint_lift": 0.021505263662374707}}
+{"t": 295.608, "kind": "cmd", "joints": {"translate_mobile_base": 0.00729164878423182, "wrist_extension": 0.33648803034437147, "joint_lift": 0.1649141333265663}, "duration": 1.0, "status": 4, "error_code": 0, "dt": 1.18, "speed": {"translate_mobile_base": 0.00729164878423182, "wrist_extension": 0.06833752095592954, "joint_lift": 0.010719172374920233}}
+{"t": 296.209, "kind": "cmd", "joints": {"wrist_extension": 0.3364841900170018, "joint_wrist_pitch": -1.57, "joint_wrist_yaw": 0.0, "joint_wrist_roll": 0.0}, "duration": 1.011332738900145, "status": 4, "error_code": 0, "dt": 0.02}
+{"t": 296.502, "kind": "cmd", "joints": {"joint_lift": 0.1649141333265663}, "duration": 1.011332738900145, "status": 4, "error_code": 0, "dt": 0.02}
+{"t": 296.795, "kind": "cmd", "joints": {"joint_lift": 0.15506312115017307}, "duration": 1.0, "status": 4, "error_code": 0, "dt": 0.02, "speed": {"joint_lift": 0.02}}
+{"t": 299.344, "kind": "cmd", "joints": {"joint_gripper_finger_left": 0.5}, "duration": 1.5, "status": 4, "error_code": 0, "dt": 1.68}
+{"t": 299.595, "kind": "release", "step": "4/5 Left hem corner onto the right hem corner", "at": [-0.1328819140328798, -0.45509830003760726, 0.025017770134867084], "goal_err_cm": 0.57}
+{"t": 300.107, "kind": "cmd", "joints": {"joint_lift": 0.1900738600277517}, "duration": 1.0, "status": 4, "error_code": 0, "dt": 0.49}
+{"t": 300.76, "kind": "bt", "node": "PickPlace", "phase": "end", "result": "SUCCESS", "error": null}
+{"t": 300.843, "kind": "bt", "node": "Verify", "phase": "start"}
+{"t": 302.476, "kind": "cmd", "joints": {"joint_lift": 0.34323913976430304}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 1.61}
+{"t": 306.206, "kind": "cmd", "joints": {"wrist_extension": 0.01, "joint_wrist_pitch": -1.57, "joint_wrist_yaw": 0.0}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 3.06}
+{"t": 308.418, "kind": "cmd", "joints": {"translate_mobile_base": 0.10057105874069279}, "duration": 1.0, "status": 4, "error_code": 0, "dt": 1.64, "speed": {"translate_mobile_base": 0.15}}
+{"t": 310.4, "kind": "cmd", "joints": {"joint_wrist_pitch": 0.0, "joint_wrist_yaw": 1.57}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 1.51}
+{"t": 310.794, "kind": "cmd", "joints": {"joint_head_pan": -1.5882520696102989, "joint_head_tilt": -1.1902588783297148}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 0.02}
+{"t": 313.039, "kind": "cmd", "joints": {"joint_lift": 0.2}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 1.37, "speed": {"joint_lift": 0.15}}
+{"t": 314.269, "kind": "capture", "name": "cap011", "obs": 11, "look": 0, "purpose": "verify"}
+{"t": 314.482, "kind": "segment", "obs": 11, "look": 0, "table_px": 755860, "cloth_px": 39260, "table_lab": [33.72549019607843, 127.0, 131.0], "thr": 34.5}
+{"t": 314.501, "kind": "level_camera", "obs": 11, "look": 0, "correction_deg": 0.5982412332956835}
+{"t": 314.671, "kind": "arm_masked", "obs": 11, "look": 0, "cells": 344}
+{"t": 316.229, "kind": "cmd", "joints": {"joint_lift": 0.34323913976430304}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 1.54}
+{"t": 318.311, "kind": "cmd", "joints": {"joint_wrist_pitch": -1.57, "joint_wrist_yaw": 0.0, "joint_wrist_roll": 0.0, "joint_head_pan": -1.57, "joint_head_tilt": -0.9}, "duration": 1.5, "status": 4, "error_code": 0, "dt": 1.51}
+{"t": 318.67, "kind": "verify", "step": "4/5 Left hem corner onto the right hem corner", "obs": 11, "observed_iou": 0.4223737449423048, "final": false}
+{"t": 318.672, "kind": "bt", "node": "Verify", "phase": "end", "result": "SUCCESS", "error": null}
+{"t": 318.842, "kind": "bt", "node": "CheckReach", "phase": "start"}
+{"t": 318.844, "kind": "bt", "node": "CheckReach", "phase": "end", "result": "SUCCESS", "error": null}
+{"t": 319.042, "kind": "bt", "node": "PickPlace", "phase": "start"}
+{"t": 319.093, "kind": "cmd", "joints": {"joint_wrist_pitch": -1.57, "joint_wrist_yaw": 0.0}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 0.02}
+{"t": 322.657, "kind": "cmd", "joints": {"translate_mobile_base": 0.2674154455402129}, "duration": 1.7827696369347528, "status": 4, "error_code": 0, "dt": 3.29, "speed": {"translate_mobile_base": 0.15}}
+{"t": 324.634, "kind": "cmd", "joints": {"joint_wrist_pitch": 0.0, "joint_wrist_yaw": 1.57}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 1.5}
+{"t": 325.374, "kind": "cmd", "joints": {"joint_head_pan": -1.9448677212817147, "joint_head_tilt": -1.1650134053961023}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 0.37}
+{"t": 327.211, "kind": "cmd", "joints": {"joint_lift": 0.2}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 1.36, "speed": {"joint_lift": 0.15}}
+{"t": 328.485, "kind": "capture", "name": "cap012", "obs": 12, "look": 0, "purpose": "pre_grasp"}
+{"t": 328.715, "kind": "segment", "obs": 12, "look": 0, "table_px": 721526, "cloth_px": 45198, "table_lab": [32.94117647058823, 127.0, 128.0], "thr": 33.75}
+{"t": 328.735, "kind": "level_camera", "obs": 12, "look": 0, "correction_deg": 0.7379392440701513}
+{"t": 330.452, "kind": "cmd", "joints": {"joint_lift": 0.34323913976430304}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 1.53}
+{"t": 332.676, "kind": "cmd", "joints": {"joint_wrist_pitch": -1.57, "joint_wrist_yaw": 0.0, "joint_wrist_roll": 0.0, "joint_head_pan": -1.57, "joint_head_tilt": -0.9}, "duration": 1.5, "status": 4, "error_code": 0, "dt": 1.55}
+{"t": 334.303, "kind": "realign", "why": "5/5 Collar down to the hem: pre-grasp", "dx": -0.02100000000000005, "dy": 0.0889999999999999, "dyaw": -0.13962634015954636, "iou_before": 0.3063476320357054, "iou_after": 0.5728343521693753, "shift": 0.09144397191723456, "applied": false}
+{"t": 334.312, "kind": "grasp_choice", "step": "5/5 Collar down to the hem", "attempt": 1, "planned": [0.26737770828252466, -0.4324088578000671], "chosen": [0.2649999999999999, -0.42899999999999994], "target": [-0.11780223086448144, -0.4664663381395114], "low": false}
+{"t": 334.317, "kind": "pick_place", "step": "5/5 Collar down to the hem", "step_kind": "step", "grasp": [0.2649999999999999, -0.42899999999999994], "target": [-0.11780223086448144, -0.4664663381395114], "goal": [-0.1377071206816671, -0.46841450686056674], "n_grasp": 3, "n_goal": 2, "z_grasp": 0.008, "place_z": 0.025, "traj": "smooth", "low": true, "pitch": -1.57, "place_pitch": -1.57}
+{"t": 337.257, "kind": "cmd", "joints": {"wrist_extension": 0.30941421187495904, "joint_wrist_pitch": -1.57, "joint_wrist_yaw": 0.0, "joint_wrist_roll": 0.0}, "duration": 1.6838023110603189, "status": 4, "error_code": 0, "dt": 2.92}
+{"t": 338.748, "kind": "cmd", "joints": {"translate_mobile_base": 0.0448812305123771}, "duration": 1.0, "status": 4, "error_code": 0, "dt": 1.01, "speed": {"translate_mobile_base": 0.08}}
+{"t": 340.931, "kind": "cmd", "joints": {"joint_lift": 0.1897742428591167}, "duration": 1.6838023110603189, "status": 4, "error_code": 0, "dt": 1.61}
+{"t": 341.524, "kind": "cmd", "joints": {"wrist_extension": 0.3102874366286316, "joint_lift": 0.1899767845332258}, "duration": 1.0, "status": 4, "error_code": 0, "dt": 0.02}
+{"t": 342.588, "kind": "cmd", "joints": {"translate_mobile_base": -0.012659716669513363}, "duration": 1.0, "status": 4, "error_code": 0, "dt": 0.49, "speed": {"translate_mobile_base": 0.08}}
+{"t": 343.509, "kind": "cmd", "joints": {"joint_lift": 0.16801258033430405}, "duration": 1.0, "status": 4, "error_code": 0, "dt": 0.34}
+{"t": 344.941, "kind": "cmd", "joints": {"joint_lift": 0.13800922864250037}, "duration": 1.4900370977988977, "status": 4, "error_code": 0, "dt": 0.86, "speed": {"joint_lift": 0.02}}
+{"t": 345.995, "kind": "at_grasp", "step": "5/5 Collar down to the hem", "planned": [0.2649999999999999, -0.42899999999999994, 0.008], "measured": [0.26573061233713885, -0.4288028223487189, 0.007991366859956911], "base": [0.2996289354162055, 0.003606451763947241, -0.005084768476395353], "descent": "reached"}
+{"t": 347.753, "kind": "cmd", "joints": {"joint_gripper_finger_left": -0.3}, "duration": 0.8, "status": 4, "error_code": 0, "dt": 1.73}
+{"t": 348.564, "kind": "gripper_frame", "name": "grip005_closed", "step": "5/5 Collar down to the hem", "phase": "closed"}
+{"t": 348.893, "kind": "cmd", "joints": {"joint_lift": 0.15797986487107696}, "duration": 1.0, "status": 4, "error_code": 0, "dt": 0.31}
+{"t": 352.515, "kind": "cmd", "joints": {"translate_mobile_base": -0.20119398361359597, "wrist_extension": 0.33103277312610097, "joint_lift": 0.21567148684712267}, "duration": 2.6282455210055002, "status": 4, "error_code": 0, "dt": 3.05, "speed": {"translate_mobile_base": 0.07655068067484967, "wrist_extension": 0.007893318831123278, "joint_lift": 0.021856093110330387}}
+{"t": 356.115, "kind": "cmd", "joints": {"translate_mobile_base": -0.20105273822331315, "wrist_extension": 0.35212896928313864, "joint_lift": 0.1649767845332258}, "duration": 2.604962379142347, "status": 4, "error_code": 0, "dt": 3.02, "speed": {"translate_mobile_base": 0.07718066864731743, "wrist_extension": 0.008094040037817626, "joint_lift": 0.019432727626846384}}
+{"t": 356.711, "kind": "cmd", "joints": {"wrist_extension": 0.35219398867289176, "joint_wrist_pitch": -1.57, "joint_wrist_yaw": 0.0, "joint_wrist_roll": 0.0}, "duration": 1.004640465240323, "status": 4, "error_code": 0, "dt": 0.02}
+{"t": 357.004, "kind": "cmd", "joints": {"joint_lift": 0.1649767845332258}, "duration": 1.004640465240323, "status": 4, "error_code": 0, "dt": 0.02}
+{"t": 357.298, "kind": "cmd", "joints": {"joint_lift": 0.1550600570323085}, "duration": 1.0, "status": 4, "error_code": 0, "dt": 0.02, "speed": {"joint_lift": 0.02}}
+{"t": 359.843, "kind": "cmd", "joints": {"joint_gripper_finger_left": 0.5}, "duration": 1.5, "status": 4, "error_code": 0, "dt": 1.67}
+{"t": 360.094, "kind": "release", "step": "5/5 Collar down to the hem", "at": [-0.135434775102278, -0.469366670746125, 0.024964668851078425], "goal_err_cm": 0.25}
+{"t": 360.606, "kind": "cmd", "joints": {"joint_lift": 0.19008696372376074}, "duration": 1.0, "status": 4, "error_code": 0, "dt": 0.49}
+{"t": 361.26, "kind": "bt", "node": "PickPlace", "phase": "end", "result": "SUCCESS", "error": null}
+{"t": 361.443, "kind": "bt", "node": "Verify", "phase": "start"}
+{"t": 363.076, "kind": "cmd", "joints": {"joint_lift": 0.34323913976430304}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 1.61}
+{"t": 366.875, "kind": "cmd", "joints": {"wrist_extension": 0.01, "joint_wrist_pitch": -1.57, "joint_wrist_yaw": 0.0}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 3.22}
+{"t": 368.983, "kind": "cmd", "joints": {"translate_mobile_base": 0.10243026610614137}, "duration": 1.0, "status": 4, "error_code": 0, "dt": 1.63, "speed": {"translate_mobile_base": 0.15}}
+{"t": 371.162, "kind": "cmd", "joints": {"joint_wrist_pitch": 0.0, "joint_wrist_yaw": 1.57}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 1.5}
+{"t": 371.575, "kind": "cmd", "joints": {"joint_head_pan": -1.5882520696102989, "joint_head_tilt": -1.1902588783297148}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 0.04}
+{"t": 373.725, "kind": "cmd", "joints": {"joint_lift": 0.2}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 1.37, "speed": {"joint_lift": 0.15}}
+{"t": 374.901, "kind": "capture", "name": "cap013", "obs": 13, "look": 0, "purpose": "verify"}
+{"t": 375.116, "kind": "segment", "obs": 13, "look": 0, "table_px": 755697, "cloth_px": 32229, "table_lab": [34.509803921568626, 127.0, 131.0], "thr": 34.75}
+{"t": 375.128, "kind": "level_camera", "obs": 13, "look": 0, "correction_deg": 0.7147458534943796}
+{"t": 375.27, "kind": "arm_masked", "obs": 13, "look": 0, "cells": 790}
+{"t": 376.799, "kind": "cmd", "joints": {"joint_lift": 0.34323913976430304}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 1.51}
+{"t": 378.943, "kind": "cmd", "joints": {"joint_wrist_pitch": -1.57, "joint_wrist_yaw": 0.0, "joint_wrist_roll": 0.0, "joint_head_pan": -1.57, "joint_head_tilt": -0.9}, "duration": 1.5, "status": 4, "error_code": 0, "dt": 1.47}
+{"t": 379.428, "kind": "verify", "step": "5/5 Collar down to the hem", "obs": 13, "observed_iou": 0.24759341683055586, "final": false}
+{"t": 379.429, "kind": "bt", "node": "Verify", "phase": "end", "result": "SUCCESS", "error": null}
+{"t": 379.442, "kind": "bt", "node": "FinalInspect", "phase": "start"}
+{"t": 379.485, "kind": "cmd", "joints": {"joint_wrist_pitch": -1.57, "joint_wrist_yaw": 0.0}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 0.02}
+{"t": 381.295, "kind": "cmd", "joints": {"joint_wrist_pitch": 0.0, "joint_wrist_yaw": 1.57}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 1.53}
+{"t": 381.586, "kind": "cmd", "joints": {"joint_head_pan": -1.5882520696102989, "joint_head_tilt": -1.1902588783297148}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 0.02}
+{"t": 383.751, "kind": "cmd", "joints": {"joint_lift": 0.2}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 1.39, "speed": {"joint_lift": 0.15}}
+{"t": 384.984, "kind": "capture", "name": "cap014", "obs": 14, "look": 0, "purpose": "final"}
+{"t": 385.186, "kind": "segment", "obs": 14, "look": 0, "table_px": 756442, "cloth_px": 31873, "table_lab": [34.509803921568626, 127.0, 131.0], "thr": 34.75}
+{"t": 385.2, "kind": "level_camera", "obs": 14, "look": 0, "correction_deg": 0.6334341489960447}
+{"t": 385.347, "kind": "arm_masked", "obs": 14, "look": 0, "cells": 761}
+{"t": 386.921, "kind": "cmd", "joints": {"joint_lift": 0.34323913976430304}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 1.53}
+{"t": 389.007, "kind": "cmd", "joints": {"joint_wrist_pitch": -1.57, "joint_wrist_yaw": 0.0, "joint_wrist_roll": 0.0, "joint_head_pan": -1.57, "joint_head_tilt": -0.9}, "duration": 1.5, "status": 4, "error_code": 0, "dt": 1.51}
+{"t": 389.38, "kind": "verify", "step": "5/5 Collar down to the hem", "obs": 14, "observed_iou": 0.2503649635036496, "final": true}
+{"t": 389.382, "kind": "bt", "node": "FinalInspect", "phase": "end", "result": "SUCCESS", "error": null}
+{"t": 389.462, "kind": "run_end", "status": "SUCCESS", "steps_planned": 5, "pick_places": 5, "folds_done": 4, "grasp_failures": [{"step": "3/5 Left shoulder onto the right shoulder", "dist_cm": 16.2, "snapped_cm": 5.5}, {"step": "4/5 Left hem corner onto the right hem corner", "dist_cm": 6.2, "snapped_cm": 11.9}], "observed_iou_last": 0.25, "gripper_empty": null, "table_z_used": 0.0, "table_measured": null}
