@@ -62,6 +62,8 @@ ARGS = {
     "align_base": "false",  # true (tables only): square up to the table edge / close the gap before folding
     "grasp_dz": "0.0",  # grasp-centre height above the cloth top (m); floor 0.0 (-0.005 rammed the floor), table 0.012
     "skip_unreachable": "false",
+    # m added to every grasp/place point along the base's heading: arm vs head-camera correction (0 = none)
+    "grasp_offset_x": "0.0",
     "grasp_inset": "0.03",  # m in from the shirt's outline for fold_style:=rectangle grasps  # true: fold only the planned steps within reach (partial fold)
     # Wrist pitch for steps beyond the wrist-down reach (grasp centre 0.12-0.64 m out from the base
     # centre; -1.05 reaches 0.25-0.77 m). -1.57 = wrist down only.
@@ -128,7 +130,7 @@ def _setup(context):
         "layer_thickness": float(lc("layer_thickness")),
         "max_steps": int(lc("max_steps")), "fold_style": lc("fold_style"), "far_stance": lc("far_stance"),
         "side_standoff": float(lc("side_standoff")), "lay_height_ratio": float(lc("lay_height_ratio")),
-        "pickup_lift": float(lc("pickup_lift")), "cloth": lc("cloth"), "towel_size": float(lc("towel_size")), "skip_unreachable": lc("skip_unreachable") == "true", "grasp_inset": float(lc("grasp_inset")), "grasp_dz": float(lc("grasp_dz")), "segment": lc("segment"), "align_base": lc("align_base") == "true",
+        "pickup_lift": float(lc("pickup_lift")), "cloth": lc("cloth"), "towel_size": float(lc("towel_size")), "skip_unreachable": lc("skip_unreachable") == "true", "grasp_inset": float(lc("grasp_inset")), "grasp_offset_x": float(lc("grasp_offset_x")), "grasp_dz": float(lc("grasp_dz")), "segment": lc("segment"), "align_base": lc("align_base") == "true",
         "aim_looks": lc("aim_looks") == "true", "look_mode": lc("look_mode"), "front_look_lift": float(lc("front_look_lift")), "use_fixer": lc("use_fixer") == "true", "traj": lc("traj"),
         "height_ratio": float(lc("height_ratio")), "grasp_check": lc("grasp_check"),
         "grasp_held_margin": float(lc("grasp_held_margin")), "out_dir": str(out), "record": True,

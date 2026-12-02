@@ -1061,6 +1061,7 @@ class FoldTask:
         self.look_mode, self.front_ty, self.front_lift = p("look_mode"), p("front_look_target_y"), p("front_look_lift")
         self.base_clearance = p("base_clearance")
         self.grasp_inset = p("grasp_inset")
+        self.grasp_offset_x = p("grasp_offset_x")
         self.hover_floor = p("hover_floor")
         self.view = V.ViewState()
         self.view_snap = None  # name of the next view snapshot to save (set on behaviour-tree step ends)
@@ -2060,6 +2061,12 @@ class FoldTask:
         if dist < 0.02:
             self.log.info(f"{label}: already in place, skip")
             return True
+        if getattr(self, "grasp_offset_x", 0.0):
+            # Where the arm lands vs where the head camera put the cloth, along the base's heading
+            # (grasp_offset_x). Grasp and place move together, so the fold line stays put.
+            dx = np.array([self.grasp_offset_x, 0.0])
+            grasp_xy, target_xy = grasp_xy + dx, target_xy + dx
+            self.ev("grasp_offset", step=label, dx=self.grasp_offset_x)
         goal = target_xy + self.overshoot * travel / dist
         pitches = self.step_pitches(grasp_xy, target_xy)
         if pitches is None:
@@ -2556,6 +2563,11 @@ class FoldNode(Node):
         # m: fold_style:=rectangle grasps this far in from the shirt's outline (a grasp on the outline
         # itself closed on the floor beside a sleeve, run 20261202-111505)
         dp("grasp_inset", 0.03)
+        # m added to every grasp and place point along the base's heading (plan-frame x) before the
+        # arm goes there: a correction for the arm landing off where the head camera saw the cloth.
+        # 0 = none. 2026-12-02 (operator): grasps landed ~2 cm toward +x; tried -0.02. To be
+        # measured (wrist ArUco vs FK along the base) rather than guessed.
+        dp("grasp_offset_x", 0.0)
         dp("hover_floor", 0.06)  # m: grasp-centre height above the floor for approaching and leaving a grasp/place
         dp("front_look_lift", 0.20)  # arm height for a front look at a low surface: low, so it hides less of the cloth
         dp("align_base", True)  # AlignToTable: square up to the table edge and close the gap before folding
