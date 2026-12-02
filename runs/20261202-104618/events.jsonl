@@ -1,0 +1,38 @@
+{"t": 0.011, "kind": "run_start"}
+{"t": 0.247, "kind": "bt", "node": "PositionMode", "phase": "start"}
+{"t": 0.268, "kind": "bt", "node": "PositionMode", "phase": "end", "result": "SUCCESS", "error": null}
+{"t": 0.447, "kind": "bt", "node": "AnchorHere", "phase": "start"}
+{"t": 2.7, "kind": "reanchor", "origin_in_odom": [-7.004433228933772e-06, 1.303166186072957e-10, 4.4097974328357654e-05]}
+{"t": 2.7, "kind": "bt", "node": "AnchorHere", "phase": "end", "result": "SUCCESS", "error": null}
+{"t": 2.847, "kind": "bt", "node": "CalibrateGripper", "phase": "start"}
+{"t": 2.847, "kind": "bt", "node": "CalibrateGripper", "phase": "end", "result": "SUCCESS", "error": null}
+{"t": 3.046, "kind": "bt", "node": "MeasureTable", "phase": "start"}
+{"t": 3.047, "kind": "table_measurement", "source": "param", "z": 0.0}
+{"t": 3.047, "kind": "bt", "node": "MeasureTable", "phase": "end", "result": "SUCCESS", "error": null}
+{"t": 3.247, "kind": "bt", "node": "AlignToTable", "phase": "start"}
+{"t": 3.247, "kind": "bt", "node": "AlignToTable", "phase": "end", "result": "SUCCESS", "error": null}
+{"t": 3.247, "kind": "bt", "node": "CalibrateReach", "phase": "start"}
+{"t": 7.023, "kind": "cmd", "joints": {"joint_lift": 0.98}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 3.75}
+{"t": 8.31, "kind": "cmd", "joints": {"joint_wrist_pitch": -1.05, "joint_wrist_yaw": 0.0, "joint_wrist_roll": 0.0}, "duration": 1.5, "status": 4, "error_code": 0, "dt": 0.61}
+{"t": 8.662, "kind": "wrist_pitch", "pitch": -1.05, "off": [-0.047038738455545896, -0.2555837668535757, -0.10623789005848394]}
+{"t": 8.662, "kind": "reach_offset", "pitch": -1.05, "off": [-0.047038738455545896, -0.2555837668535757, -0.10623789005848394], "spans": {"-1.05": [0.2555837668535757, 0.7755837668535757]}}
+{"t": 9.302, "kind": "cmd", "joints": {"joint_lift": 0.98, "joint_wrist_pitch": -1.57, "joint_wrist_yaw": 0.0, "joint_wrist_roll": 0.0, "joint_head_pan": -1.57, "joint_head_tilt": -0.9}, "duration": 1.5, "status": 4, "error_code": 0, "dt": 0.62}
+{"t": 9.654, "kind": "bt", "node": "CalibrateReach", "phase": "end", "result": "SUCCESS", "error": null}
+{"t": 9.847, "kind": "bt", "node": "TouchDown", "phase": "start"}
+{"t": 9.847, "kind": "bt", "node": "TouchDown", "phase": "end", "result": "SUCCESS", "error": null}
+{"t": 10.047, "kind": "bt", "node": "Perceive", "phase": "start"}
+{"t": 10.049, "kind": "looks", "looks": [[0.0, -1.5882520696102989, -1.1902588783297148]], "table_z": 0.0}
+{"t": 10.091, "kind": "cmd", "joints": {"joint_wrist_pitch": -1.57, "joint_wrist_yaw": 0.0}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 0.02}
+{"t": 11.845, "kind": "cmd", "joints": {"joint_wrist_pitch": 0.0, "joint_wrist_yaw": 1.57}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 1.48}
+{"t": 12.238, "kind": "cmd", "joints": {"joint_head_pan": -1.5882520696102989, "joint_head_tilt": -1.1902588783297148}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 0.02}
+{"t": 18.653, "kind": "cmd", "joints": {"joint_lift": 0.2}, "duration": 5.199944052829784, "status": 4, "error_code": 0, "dt": 5.64, "speed": {"joint_lift": 0.15}}
+{"t": 19.843, "kind": "capture", "name": "cap001", "obs": 1, "look": 0, "purpose": "perceive"}
+{"t": 20.077, "kind": "segment", "obs": 1, "look": 0, "table_px": 724759, "cloth_px": 78023, "table_lab": [24.705882352941178, 127.0, 128.0], "thr": 34.0}
+{"t": 20.098, "kind": "level_camera", "obs": 1, "look": 0, "correction_deg": -0.0692584045522924}
+{"t": 30.33, "kind": "cmd", "joints": {"joint_wrist_pitch": -1.57, "joint_wrist_yaw": 0.0, "joint_wrist_roll": 0.0, "joint_head_pan": -1.57, "joint_head_tilt": -0.9}, "duration": 1.5, "status": 6, "error_code": -4, "dt": 10.06}
+{"t": 30.335, "kind": "bt", "node": "Perceive", "phase": "end", "result": "FAILURE", "error": "MotionError: goal ended status=6 error_code=-4 'Time to execute the current goal point = <trajectory_msgs.msg.JointTrajectoryPoint(positions=[-1.57, 0.0, 0.0, -1.57, -0.9], velocities=[], accelerations=[], effort=[], time_from_start=builtin_interfaces.msg.Duration(sec=1, nanosec=500000000))> exceeded the default_goal_timeout = 10.0' for ['joint_wrist_pitch', 'joint_wrist_yaw', 'joint_wrist_roll', 'joint_head_pan', 'joint_head_tilt']"}
+{"t": 30.647, "kind": "bt", "node": "Perceive", "phase": "start"}
+{"t": 30.648, "kind": "looks", "looks": [[0.0, -1.5882344477917316, -1.1903092311565753]], "table_z": 0.0}
+{"t": 40.708, "kind": "cmd", "joints": {"joint_wrist_pitch": -1.57, "joint_wrist_yaw": 0.0}, "duration": 2.0, "status": 6, "error_code": -4, "dt": 10.04}
+{"t": 40.709, "kind": "bt", "node": "Perceive", "phase": "end", "result": "FAILURE", "error": "MotionError: goal ended status=6 error_code=-4 'Time to execute the current goal point = <trajectory_msgs.msg.JointTrajectoryPoint(positions=[-1.57, 0.0], velocities=[], accelerations=[], effort=[], time_from_start=builtin_interfaces.msg.Duration(sec=2, nanosec=0))> exceeded the default_goal_timeout = 10.0' for ['joint_wrist_pitch', 'joint_wrist_yaw']"}
+{"t": 40.848, "kind": "run_end", "status": "FAILURE", "steps_planned": 0, "pick_places": 0, "folds_done": 0, "grasp_failures": [], "observed_iou_last": null, "gripper_empty": null, "table_z_used": 0.0, "table_measured": null}
