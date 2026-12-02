@@ -150,8 +150,9 @@
   "table_measured": null
  },
  "label": {
-  "success": null,
-  "notes": ""
+  "success": false,
+  "notes": "Best run of the day: all 5 steps, final IoU 0.43. Operator: sleeves folded well; shoulder better but grasp point inward of the shoulder landmark (by design: 3 cm inset + edge inset) - wants it on the corner; hem corner still grabbed toward the middle but better; collar grabbed below the top toward the middle but better (6 cm design inset + 4 cm reach slide). Log: hem check backed up 5 cm, post-move model 4 cm / -10 deg off. Next: collar from the shirt's side (back around the left/forward end), corner insets 1.5 cm.",
+  "labelled": "2026-12-02T14:12:05-05:00"
  },
  "ended": "2026-12-02T14:00:56-05:00",
  "wall_s": 499.9
