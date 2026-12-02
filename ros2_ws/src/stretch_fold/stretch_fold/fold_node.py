@@ -1301,8 +1301,9 @@ class FoldTask:
                  pinch_calibration the first held grasp then sets it to pinch_margin_frac of its own
                  reading. A tee's hem reads ~0.01 rad above empty, but a single sleeve only ~0.0006,
                  inside the empty-close noise.
-        vision   the gripper camera sees cloth hanging between the fingertips and the surface
-                 (grasp_vision.tent_area). Looked at on every grasp, whatever the fingers say.
+        vision   the gripper camera sees cloth between the fingertips and the surface: compared with
+                 the empty-gripper frame from just before the grasp (vision_reference), cloth hides
+                 the surface under the gripper (grasp_vision.hidden_area). Looked at on every grasp.
 
         grasp_vision:=require: the camera decides; with no usable image the grasp is kept (the fingers
         cannot rule out thin cloth). log: the fingers decide, the camera is only recorded. none: fingers."""
@@ -1332,7 +1333,7 @@ class FoldTask:
         self.ev("grasp_check", step=label, finger=q, empty=self.grip_empty, margin=thr, fingers=fingers,
                 vision=vision, vision_info=vis, held=held, decided_by=decided, reason=reason, calibrating=calibrating)
         self.log.info(f"grasp check {label}: finger {q:.4f} vs empty {self.grip_empty:.4f} (thr {thr:.4f})"
-                      + ("" if vision is None else f", gripper camera {vis.get('area_cm2', 0):.1f} cm2 hanging")
+                      + ("" if vision is None else f", gripper camera {vis.get('area_cm2', 0):.1f} cm2 of the surface hidden")
                       + f" -> {'HELD' if held else 'EMPTY (' + reason + ')'} [{decided}]")
         if decided == "unchecked":
             self.log.warn(f"grasp check {label}: no gripper-camera image and the fingers cannot feel thin cloth; "
@@ -1369,8 +1370,48 @@ class FoldTask:
         except Exception as e:  # noqa: BLE001
             self.ev("gripper_frame", step=label, phase=phase, error=f"{type(e).__name__}: {e}")
 
+    def _save_gripper_depth(self, name, depth, K, R, t, gc, label):
+        """Raw gripper-camera depth (captures/<name>_depth.png, uint16 mm) + .json, for offline tuning."""
+        if not self.rl:
+            return
+        try:
+            import cv2
+            cap = self.rl.dir / "captures"
+            cap.mkdir(exist_ok=True)
+            mm = np.nan_to_num(np.asarray(depth, float) * 1000.0, nan=0.0)
+            cv2.imwrite(str(cap / f"{name}_depth.png"), np.clip(mm, 0, 65535).astype(np.uint16))
+            (cap / f"{name}.json").write_text(json.dumps(RL._jsonable({"K": K, "R": R, "t": t, "grasp": gc, "step": label})))
+        except Exception:  # noqa: BLE001  (recording only)
+            pass
+
+    def vision_reference(self, label, z_grasp):
+        """Before a grasp goes down: gripper closed and empty, at the height the post-lift check will
+        look from (z_grasp + grasp_check_lift), one gripper-camera frame. holding() compares the
+        lifted frame with it (grasp_vision.hidden_area). Adds a lift move and a close/open per grasp."""
+        self._vision_ref = None
+        if self.grasp_check not in ("gripper_pos", "record") or self.grasp_vision == "none":
+            return
+        io = self.io
+        io.lower_to(z_grasp + self.grasp_check_lift)
+        io.gripper(True)
+        try:
+            self._vision_ref = (*io.capture_gripper_depth(), io.grasp_point())
+        except Exception as e:  # noqa: BLE001  (no camera / no TF: the check then keeps the grasp)
+            self.log.warn(f"{label}: no gripper-camera reference frame ({type(e).__name__}: {e})")
+            self.ev("vision_reference", step=label, error=f"{type(e).__name__}: {e}")
+        else:
+            self.n_visref = getattr(self, "n_visref", 0) + 1
+            self._save_gripper_depth(f"visref{self.n_visref:03d}", *self._vision_ref, label)
+            self.ev("vision_reference", step=label, name=f"visref{self.n_visref:03d}")
+        finally:
+            io.gripper(False)
+
     def gripper_vision(self, label):
-        """(held?, info) from one gripper-camera depth frame: True/False, or None if unusable."""
+        """(held?, info) from the lifted gripper-camera frame against the empty-gripper reference
+        taken before the grasp (vision_reference): True/False, or None if unusable."""
+        ref = getattr(self, "_vision_ref", None)
+        if ref is None:
+            return None, {"error": "no reference frame from before the grasp"}
         try:
             depth, K, R, t = self.io.capture_gripper_depth()
             gc = self.io.grasp_point()
@@ -1378,10 +1419,15 @@ class FoldTask:
             self.log.warn(f"gripper camera unavailable ({type(e).__name__}: {e}); grasp check uses the fingers only",
                           throttle_duration_sec=60.0)
             return None, {"error": str(e)}
-        r = GV.tent_area(depth, K, R, t, gc, radius=self.vision_radius)
+        self._save_gripper_depth(f"vischk{getattr(self, 'n_visref', 0):03d}", depth, K, R, t, gc, label)
+        d0, K0, R0, t0, g0 = ref
+        if np.shape(d0) != np.shape(depth):
+            return None, {"error": f"reference {np.shape(d0)} and check {np.shape(depth)} frames differ in size"}
+        r = GV.hidden_area(d0, depth, K0, R0, t0, g0, radius=self.vision_radius)
         if r is None:
-            return None, {"error": "too few depth points around the fingertips"}
+            return None, {"error": "too few surface points under the gripper in the reference frame"}
         info = {k: v for k, v in r.items() if k != "mask"}
+        info["lift_cm"] = round(100 * float(gc[2] - g0[2]), 1)  # ~0 when the check looks from where ref did
         if self.out:
             try:
                 import cv2
@@ -1391,8 +1437,6 @@ class FoldTask:
                 info["image"] = name
             except Exception:  # noqa: BLE001
                 pass
-        if r["band"][1] - r["band"][0] < 0.01:
-            return None, {**info, "error": "fingertips too close to the surface to see cloth hanging"}
         return r["area_cm2"] >= self.vision_min_area_cm2, info
 
     # ---- perception
@@ -2028,6 +2072,7 @@ class FoldTask:
         io.set_pitch(pitch)
         io.hold_heading()
         io.move_to(np.r_[grasp_xy, hover], tol=0.003)
+        self.vision_reference(label, z_grasp)
         descent = io.lower_to(z_grasp, allow_contact=True)
         gc, b = io.grasp_point(), io.base_xy_yaw()
         self.ev("at_grasp", step=label, planned=np.r_[grasp_xy, z_grasp], measured=gc, base=b, descent=descent)
@@ -2424,8 +2469,10 @@ class FoldNode(Node):
         dp("grasp_vision", "none")  # gripper camera: "require" (must see cloth hanging) | "log" (record only) | "none"
         dp("gripper_depth_topic", "/gripper_camera/depth/image_rect_raw")
         dp("gripper_depth_info_topic", "/gripper_camera/depth/camera_info")
-        dp("vision_radius", 0.05)  # m around the fingertips (horizontal) to look for hanging cloth
-        dp("vision_min_area_cm2", 1.0)  # hanging-cloth area that counts as held
+        dp("vision_radius", 0.06)  # m around the grasp centre (horizontal): the surface looked at under the gripper
+        # Surface area (of the ~113 cm2 looked at) hidden after the lift that counts as held. Held
+        # sleeves hide much more (cloth bunched at the fingers); depth noise on an empty lift a few cm2.
+        dp("vision_min_area_cm2", 10.0)
         dp("touch_down", "auto")  # find the arm's real lowest point: "auto" (low surfaces) | "always" | "never"
         dp("touch_down_clear", 0.002)  # m above the touch-down stop for the lift limit and grasp height
         dp("use_fixer", False)

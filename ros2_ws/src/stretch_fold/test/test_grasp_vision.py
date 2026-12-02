@@ -52,3 +52,52 @@ def test_debug_image_marks_hanging_cloth():
     r = GV.tent_area(depth, K, R, np.array([0, 0, CAM_Z]), GRASP)
     img = GV.debug_image(depth, r)
     assert img.shape == (H, W, 3) and (img == (0, 0, 255)).all(axis=2).sum() == r["n_band"]
+
+
+# ---- hidden_area: the lifted frame against an empty-gripper reference from the same height
+
+LIFT_GRASP = np.array([0.0, 0.0, 0.10])  # grasp centre 10 cm over the floor, camera 10 cm above it
+
+
+def _lifted(cloth=False, holes=False, layer=0.0, cam_z=CAM_Z, seed=0):
+    """Fingers (8 cm from the camera, within 1.2 cm of the grasp) on fixed pixels; floor at z = `layer`
+    (flat cloth on it). cloth: a pinch bunched 1-4 cm around and just below the fingers (12 cm out);
+    holes: that cloth gives no reading at all (too close for the D405)."""
+    v, u = np.mgrid[0:H, 0:W].astype(float)
+    rx, ry = (u - K[0, 2]) / F, (v - K[1, 2]) / F
+    depth = np.full((H, W), cam_z - layer)
+    for d, r0, r1, on, is_cloth in ((0.12, 0.012, 0.04, cloth, True), (0.08, 0.0, 0.012, True, False)):
+        r = np.hypot(rx * d, ry * d)  # depth from the camera: the fingers ride with it
+        m = on & (r >= r0) & (r < r1)
+        depth[m] = np.nan if (holes and is_cloth) else d
+    return depth + np.random.default_rng(seed).normal(0, 0.001, depth.shape)
+
+
+def _hidden(depth, ref=None):
+    return GV.hidden_area(_lifted(seed=1) if ref is None else ref, depth, K, R, np.array([0, 0, CAM_Z]), LIFT_GRASP)
+
+
+def test_empty_lift_hides_nothing():
+    r = _hidden(_lifted(seed=2))
+    assert r["area_cm2"] < 1.0 and r["looked_cm2"] > 50  # fingers cancel against the reference
+
+
+def test_cloth_bunched_at_the_fingers_hides_the_surface():
+    r = _hidden(_lifted(cloth=True, seed=2))
+    assert r["area_cm2"] > 20
+
+
+def test_cloth_with_no_depth_reading_still_counts():
+    """Run 20261202-115356: the held sleeve was mostly holes in the depth image."""
+    r = _hidden(_lifted(cloth=True, holes=True, seed=2))
+    assert r["area_cm2"] > 20 and r["n_no_reading"] > 0
+    assert GV.tent_area(_lifted(cloth=True, holes=True, seed=2), K, R, np.array([0, 0, CAM_Z]), LIFT_GRASP)["area_cm2"] < 1.0
+
+
+def test_flat_cloth_layer_and_a_lift_a_few_mm_off_do_not_count():
+    assert _hidden(_lifted(layer=0.008, seed=2))["area_cm2"] < 1.0  # a flap laid flat under the gripper
+    assert _hidden(_lifted(cam_z=CAM_Z - 0.006, seed=2))["area_cm2"] < 1.0  # stopped 6 mm lower
+
+
+def test_no_surface_in_the_reference_gives_no_verdict():
+    assert _hidden(_lifted(seed=2), ref=np.full((H, W), np.nan)) is None

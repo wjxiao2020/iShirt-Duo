@@ -68,14 +68,13 @@ ARGS = {
     "use_fixer": "false",
     "traj": "smooth",  # carry: "smooth" (up over the fold line, diagonal down onto the goal) | "flat" | "gfold"
     "height_ratio": "1.0",
-    # record: check every grasp and log it, but fold anyway (the fingers cannot feel a thin sleeve and
-    # the gripper camera missed held sleeves); gripper_pos: a miss re-perceives and retries
     # gripper_pos: lift grasp_check_lift after the pinch and check (grasp_vision below); a miss lets go,
     # re-perceives and retries. "none" never noticed an empty pinch (run 20261202-111505, first sleeve);
     # "record" checks and logs but folds anyway.
     "grasp_check": "gripper_pos",
     # Grasp check after closing at the surface, lifting grasp_check_lift and closing again:
-    #  - grasp_vision:=require: held if the gripper camera sees cloth hanging from the fingertips;
+    #  - grasp_vision:=require: held if the gripper camera sees cloth hiding the surface under the
+    #    fingers, compared with an empty-gripper frame taken at the same height just before the grasp;
     #    no usable image: kept (the fingers cannot feel a thin sleeve).
     #  - log / none: the fingers decide: held if they stop short of the empty close by more than the
     #    threshold (pinch_calibration: the first held grasp sets it; 0.002 rad until then).
