@@ -145,8 +145,9 @@
   "table_measured": null
  },
  "label": {
-  "success": null,
-  "notes": ""
+  "success": false,
+  "notes": "grasp_offset_x -0.03; centre-on after the bottom move (78cb21d). Front: 1/5 HELD 40.6 (IoU 0.88), 2/5 HELD 51.6 (0.77), 3/5 HELD 54.9, all first try. Route forward ok. After the move: centre-on 12.9 cm (IoU 0.30->0.52), realign 6.5 cm -7 deg (0.59, applied). 4/5 4.7 cm off cloth, retry HELD 22.6, IoU 0.695 (best half fold from the hem). 5/5 collar grasp 0.92 m out, past the 0.78 m reach: the shirt is too long hem-to-collar to fold collar->hem from beyond the hem (planned far edge 1.00 m). Needs the side stance for step 5. 376 s.",
+  "labelled": "2026-12-02T13:45:44-05:00"
  },
  "ended": "2026-12-02T13:45:24-05:00",
  "wall_s": 376.0
