@@ -152,8 +152,9 @@
   "table_measured": null
  },
  "label": {
-  "success": null,
-  "notes": ""
+  "success": false,
+  "notes": "Step 1 sleeve folded (IoU 0.85). Step 2 back sleeve: operator saw all 3 grasps hold, but the gripper-camera check said EMPTY 3x (0 cm2, n_band 0): the hanging cloth is in the image but has no depth readings (black), so it is counted as empty. Fingers never feel a single sleeve. Run stopped after 3 retries.",
+  "labelled": "2026-12-02T12:00:27-05:00"
  },
  "ended": "2026-12-02T11:57:13-05:00",
  "wall_s": 196.0
