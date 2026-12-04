@@ -69,6 +69,7 @@ def _task(pitches=(DOWN, FWD)):
     t.ev = lambda kind, **d: t.events.append((kind, d))
     t._cloud = lambda: np.zeros((0, 2))
     t.record_gripper_frame = lambda *a: None
+    t.vision_reference = lambda *a: None
     for name in ("_reaches", "pitch_for", "step_pitches", "grasp_z", "place_goal"):
         setattr(t, name, getattr(fold_node.FoldTask, name).__get__(t))
     return t

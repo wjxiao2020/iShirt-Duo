@@ -135,11 +135,17 @@ def _task():
     io = Base()
     io._raise_clear = lambda: None
     io.send = lambda joints, **kw: io.calls.append(("send", tuple(joints)))
+    io.base_footprint = lambda: None  # no URDF: base_half_width / base_turn_radius parameters
     t = object.__new__(fold_node.FoldTask)
     t.io, t.grid = io, (GX, GY, RES)
     t.log = type("L", (), {"info": lambda *a: None, "warn": lambda *a: None, "error": lambda *a: None})()
     t.ev = lambda kind, **d: None
-    t.out, t.side_standoff, t.base_turn_radius, t.base_half_width = None, 0.25, 0.27, 0.17
+    # Base side 0.17 + clearance 0.02 and turn radius 0.25 + 0.02: the old fixed gaps these
+    # reposition tests were written for (the real defaults refuse this 0.20 m collar layout,
+    # test_rectangle.test_real_clearance_refuses_a_collar_at_0_20).
+    t.out, t.side_standoff, t.base_turn_radius, t._base_half_width_param = None, 0.25, 0.25, 0.17
+    t.base_cloth_clearance = 0.02
+    t.far_stance = "side"
     t.landmarks = landmarks()
     t.steps, t.folds = G.plan_triangle(t.landmarks)
     t.flat_pts, _ = shirt_pts()
@@ -221,7 +227,7 @@ def test_second_sleeve_grasp_follows_the_shirt_after_the_first_fold():
     t.step_pitches = lambda g, tgt: (fold_node.PITCH_DOWN, fold_node.PITCH_DOWN)
     t.pick_place = lambda grasp, tgt, label, low=False: seen.append(np.asarray(grasp))
     assert t.do_step(1) is True
-    assert seen[0] == pytest.approx(planned + shift, abs=0.012)
+    assert seen[0] == pytest.approx(planned + shift, abs=0.025)  # corner grasps go EDGE_INSET (2 cm) inside
     assert t.realigned_folds == 1
     # Step 1 completed fold 1. Verify has already looked since (obs_folds): realign on that look,
     # without another one.

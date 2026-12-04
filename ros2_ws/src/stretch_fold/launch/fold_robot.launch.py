@@ -40,10 +40,19 @@ ARGS = {
     "table_z": "0.0",  # surface height (m) with table_source:=param; 0 = floor
     "layer_thickness": "0.002",  # real t-shirt layer
     "max_steps": "8",
-    # triangle: lay the shirt collar toward the robot (collar ~0.20 m out from the base centre); the
+    # triangle: lay the shirt collar toward the robot (nearest edge >= base_cloth_clearance off the base); the
     # robot folds the sleeves, then drives to the shirt's left (-x) side for the rest (needs ~0.6 m of
-    # clear floor there). classic: hem toward the robot, the old seven-step fold.
-    "fold_style": "triangle",
+    # clear floor there). rectangle: the same lay-out and robot moves; sleeves in, left half onto the
+    # right, collar down to the hem (five steps, ends a rectangle). classic: hem toward the robot,
+    # the old seven-step fold.
+    "fold_style": "rectangle",
+    # Steps out of reach from where the robot parks: "bottom" drives around to beyond the hem
+    # (rectangle: sleeves and shoulder from the collar, hem corner and collar-to-hem from the hem);
+    # "side" folds them from the shirt's side.
+    "far_stance": "bottom",
+    # far_stance:=bottom: which end of the shirt to drive around. "forward" (ahead of the base): in the
+    # lab the robot's cables trail behind/right of the base (operator, 2026-12-02). auto | forward | backward
+    "bottom_route": "forward",
     "side_standoff": "0.25",  # m from the base centre to the cloth at the side stance
     "lay_height_ratio": "0.3",  # carry peak / half the carry distance (lower = flatter folds)
     "pickup_lift": "0.02",  # m straight up after the pinch, before the carry
@@ -55,7 +64,10 @@ ARGS = {
     "look_mode": "front",  # "front" (one look from the parking spot) | "sides" (two looks, base drives +-0.6/0.9 m)
     "align_base": "false",  # true (tables only): square up to the table edge / close the gap before folding
     "grasp_dz": "0.0",  # grasp-centre height above the cloth top (m); floor 0.0 (-0.005 rammed the floor), table 0.012
-    "skip_unreachable": "false",  # true: fold only the planned steps within reach (partial fold)
+    "skip_unreachable": "false",
+    # m added to every grasp/place point along the base's heading: arm vs head-camera correction (0 = none)
+    "grasp_offset_x": "0.0",
+    "grasp_inset": "0.03",  # m in from the shirt's outline for fold_style:=rectangle grasps  # true: fold only the planned steps within reach (partial fold)
     # Wrist pitch for steps beyond the wrist-down reach (grasp centre 0.12-0.64 m out from the base
     # centre; -1.05 reaches 0.25-0.77 m). -1.57 = wrist down only.
     "reach_pitch": "-1.05",
@@ -65,11 +77,13 @@ ARGS = {
     "use_fixer": "false",
     "traj": "smooth",  # carry: "smooth" (up over the fold line, diagonal down onto the goal) | "flat" | "gfold"
     "height_ratio": "1.0",
-    # record: check every grasp and log it, but fold anyway (the fingers cannot feel a thin sleeve and
-    # the gripper camera missed held sleeves); gripper_pos: a miss re-perceives and retries
-    "grasp_check": "none",  # its 10 cm check lift is too high for low floor folds; "record" logs it
+    # gripper_pos: lift grasp_check_lift after the pinch and check (grasp_vision below); a miss lets go,
+    # re-perceives and retries. "none" never noticed an empty pinch (run 20261202-111505, first sleeve);
+    # "record" checks and logs but folds anyway.
+    "grasp_check": "gripper_pos",
     # Grasp check after closing at the surface, lifting grasp_check_lift and closing again:
-    #  - grasp_vision:=require: held if the gripper camera sees cloth hanging from the fingertips;
+    #  - grasp_vision:=require: held if the gripper camera sees cloth hiding the surface under the
+    #    fingers, compared with an empty-gripper frame taken at the same height just before the grasp;
     #    no usable image: kept (the fingers cannot feel a thin sleeve).
     #  - log / none: the fingers decide: held if they stop short of the empty close by more than the
     #    threshold (pinch_calibration: the first held grasp sets it; 0.002 rad until then).
@@ -117,9 +131,9 @@ def _setup(context):
     params = {
         "table_source": lc("table_source"), "table_z": float(lc("table_z")),
         "layer_thickness": float(lc("layer_thickness")),
-        "max_steps": int(lc("max_steps")), "fold_style": lc("fold_style"),
+        "max_steps": int(lc("max_steps")), "fold_style": lc("fold_style"), "far_stance": lc("far_stance"), "bottom_route": lc("bottom_route"),
         "side_standoff": float(lc("side_standoff")), "lay_height_ratio": float(lc("lay_height_ratio")),
-        "pickup_lift": float(lc("pickup_lift")), "cloth": lc("cloth"), "towel_size": float(lc("towel_size")), "skip_unreachable": lc("skip_unreachable") == "true", "grasp_dz": float(lc("grasp_dz")), "segment": lc("segment"), "align_base": lc("align_base") == "true",
+        "pickup_lift": float(lc("pickup_lift")), "cloth": lc("cloth"), "towel_size": float(lc("towel_size")), "skip_unreachable": lc("skip_unreachable") == "true", "grasp_inset": float(lc("grasp_inset")), "grasp_offset_x": float(lc("grasp_offset_x")), "grasp_dz": float(lc("grasp_dz")), "segment": lc("segment"), "align_base": lc("align_base") == "true",
         "aim_looks": lc("aim_looks") == "true", "look_mode": lc("look_mode"), "front_look_lift": float(lc("front_look_lift")), "use_fixer": lc("use_fixer") == "true", "traj": lc("traj"),
         "height_ratio": float(lc("height_ratio")), "grasp_check": lc("grasp_check"),
         "grasp_held_margin": float(lc("grasp_held_margin")), "out_dir": str(out), "record": True,
