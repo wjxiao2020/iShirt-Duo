@@ -1,0 +1,2 @@
+{"t": 0.01, "kind": "run_start"}
+{"t": 0.242, "kind": "bt", "node": "PositionMode", "phase": "start"}
