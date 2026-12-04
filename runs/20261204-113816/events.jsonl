@@ -1,0 +1,53 @@
+{"t": 0.012, "kind": "run_start"}
+{"t": 0.243, "kind": "bt", "node": "PositionMode", "phase": "start"}
+{"t": 0.829, "kind": "bt", "node": "PositionMode", "phase": "end", "result": "SUCCESS", "error": null}
+{"t": 0.843, "kind": "bt", "node": "AnchorHere", "phase": "start"}
+{"t": 3.038, "kind": "reanchor", "origin_in_odom": [1.743744892572761e-05, -7.629577018386513e-06, 5.139577249680894e-05]}
+{"t": 3.038, "kind": "bt", "node": "AnchorHere", "phase": "end", "result": "SUCCESS", "error": null}
+{"t": 3.044, "kind": "bt", "node": "CalibrateGripper", "phase": "start"}
+{"t": 4.83, "kind": "cmd", "joints": {"joint_gripper_finger_left": -0.3}, "duration": 0.8, "status": 4, "error_code": 0, "dt": 1.76}
+{"t": 7.372, "kind": "cmd", "joints": {"joint_gripper_finger_left": 0.5}, "duration": 1.5, "status": 4, "error_code": 0, "dt": 1.77}
+{"t": 7.627, "kind": "gripper_calibration", "empty": -0.289921275506257, "margin": 0.005}
+{"t": 7.628, "kind": "bt", "node": "CalibrateGripper", "phase": "end", "result": "SUCCESS", "error": null}
+{"t": 7.643, "kind": "bt", "node": "MeasureTable", "phase": "start"}
+{"t": 7.648, "kind": "table_measurement", "source": "param", "z": 0.0}
+{"t": 7.648, "kind": "bt", "node": "MeasureTable", "phase": "end", "result": "SUCCESS", "error": null}
+{"t": 7.846, "kind": "bt", "node": "AlignToTable", "phase": "start"}
+{"t": 7.846, "kind": "bt", "node": "AlignToTable", "phase": "end", "result": "SUCCESS", "error": null}
+{"t": 7.846, "kind": "bt", "node": "CalibrateReach", "phase": "start"}
+{"t": 13.812, "kind": "cmd", "joints": {"joint_lift": 0.98}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 5.94}
+{"t": 15.072, "kind": "cmd", "joints": {"joint_wrist_pitch": -1.05, "joint_wrist_yaw": 0.0, "joint_wrist_roll": 0.0}, "duration": 1.5, "status": 4, "error_code": 0, "dt": 0.59}
+{"t": 15.525, "kind": "wrist_pitch", "pitch": -1.05, "off": [-0.04703949840378099, -0.25559022005366, -0.10625442633319082]}
+{"t": 15.525, "kind": "reach_offset", "pitch": -1.05, "off": [-0.04703949840378099, -0.25559022005366, -0.10625442633319082], "spans": {"-1.05": [0.25559022005366, 0.77559022005366]}}
+{"t": 16.154, "kind": "cmd", "joints": {"joint_lift": 0.98, "joint_wrist_pitch": -1.57, "joint_wrist_yaw": 0.0, "joint_wrist_roll": 0.0, "joint_head_pan": -1.57, "joint_head_tilt": -0.9}, "duration": 1.5, "status": 4, "error_code": 0, "dt": 0.61}
+{"t": 16.813, "kind": "base_clear_lift", "lift": 0.3471753105959862, "base_top": 0.17099720239639282, "drop": 0.1261781081995934, "margin": 0.05}
+{"t": 16.813, "kind": "bt", "node": "CalibrateReach", "phase": "end", "result": "SUCCESS", "error": null}
+{"t": 16.843, "kind": "bt", "node": "TouchDown", "phase": "start"}
+{"t": 16.844, "kind": "bt", "node": "TouchDown", "phase": "end", "result": "SUCCESS", "error": null}
+{"t": 17.043, "kind": "bt", "node": "Perceive", "phase": "start"}
+{"t": 17.045, "kind": "looks", "looks": [[0.0, -1.5882520696102989, -1.1902588783297148]], "table_z": 0.0}
+{"t": 17.086, "kind": "cmd", "joints": {"joint_wrist_pitch": -1.57, "joint_wrist_yaw": 0.0}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 0.02}
+{"t": 18.827, "kind": "cmd", "joints": {"joint_wrist_pitch": 0.0, "joint_wrist_yaw": 1.57}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 1.47}
+{"t": 19.219, "kind": "cmd", "joints": {"joint_head_pan": -1.5882520696102989, "joint_head_tilt": -1.1902588783297148}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 0.02}
+{"t": 25.634, "kind": "cmd", "joints": {"joint_lift": 0.2}, "duration": 5.200044593214365, "status": 4, "error_code": 0, "dt": 5.64, "speed": {"joint_lift": 0.15}}
+{"t": 27.026, "kind": "capture", "name": "cap001", "obs": 1, "look": 0, "purpose": "perceive"}
+{"t": 27.233, "kind": "segment", "obs": 1, "look": 0, "table_px": 660168, "cloth_px": 17029, "table_lab": [47.05882352941176, 128.0, 128.0], "thr": 17.25}
+{"t": 27.25, "kind": "level_camera", "obs": 1, "look": 0, "correction_deg": 0.7814218350090274}
+{"t": 28.955, "kind": "cmd", "joints": {"joint_lift": 0.3471753105959862}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 1.57}
+{"t": 31.031, "kind": "cmd", "joints": {"joint_wrist_pitch": -1.57, "joint_wrist_yaw": 0.0, "joint_wrist_roll": 0.0, "joint_head_pan": -1.57, "joint_head_tilt": -0.9}, "duration": 1.5, "status": 4, "error_code": 0, "dt": 1.5}
+{"t": 31.68, "kind": "perceive_rejected", "problems": ["missing armpit_right", "template fit 0.18 < 0.60"], "template_iou": 0.17767339043934788}
+{"t": 31.688, "kind": "bt", "node": "Perceive", "phase": "end", "result": "FAILURE", "error": null}
+{"t": 32.043, "kind": "bt", "node": "Perceive", "phase": "start"}
+{"t": 32.046, "kind": "looks", "looks": [[0.0, -1.5882344477917316, -1.1903092311565753]], "table_z": 0.0}
+{"t": 32.087, "kind": "cmd", "joints": {"joint_wrist_pitch": -1.57, "joint_wrist_yaw": 0.0}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 0.02}
+{"t": 33.863, "kind": "cmd", "joints": {"joint_wrist_pitch": 0.0, "joint_wrist_yaw": 1.57}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 1.5}
+{"t": 34.257, "kind": "cmd", "joints": {"joint_head_pan": -1.5882344477917316, "joint_head_tilt": -1.1903092311565753}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 0.02}
+{"t": 36.434, "kind": "cmd", "joints": {"joint_lift": 0.2}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 1.4, "speed": {"joint_lift": 0.15}}
+{"t": 37.697, "kind": "capture", "name": "cap002", "obs": 2, "look": 0, "purpose": "perceive"}
+{"t": 37.883, "kind": "segment", "obs": 2, "look": 0, "table_px": 678744, "cloth_px": 34956, "table_lab": [45.490196078431374, 130.0, 128.0], "thr": 22.0}
+{"t": 37.897, "kind": "level_camera", "obs": 2, "look": 0, "correction_deg": 0.791034168352959}
+{"t": 39.615, "kind": "cmd", "joints": {"joint_lift": 0.3471753105959862}, "duration": 2.0, "status": 4, "error_code": 0, "dt": 1.56}
+{"t": 41.777, "kind": "cmd", "joints": {"joint_wrist_pitch": -1.57, "joint_wrist_yaw": 0.0, "joint_wrist_roll": 0.0, "joint_head_pan": -1.57, "joint_head_tilt": -0.9}, "duration": 1.5, "status": 4, "error_code": 0, "dt": 1.49}
+{"t": 42.255, "kind": "perceive_rejected", "problems": ["template fit 0.44 < 0.60", "hem 0 cm wide for a 34 cm long shirt"], "template_iou": 0.4407448513996794}
+{"t": 42.268, "kind": "bt", "node": "Perceive", "phase": "end", "result": "FAILURE", "error": null}
+{"t": 42.446, "kind": "run_end", "status": "FAILURE", "steps_planned": 0, "pick_places": 0, "folds_done": 0, "grasp_failures": [], "observed_iou_last": null, "gripper_empty": -0.289921275506257, "table_z_used": 0.0, "table_measured": null}
