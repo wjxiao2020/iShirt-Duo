@@ -2253,14 +2253,14 @@ class FoldTask:
         out). Re-anchors the plan frame here. Returns the last leg's (goal, heading) in the new
         frame, or None to keep the plan (shirt not on the arm side, nothing seen)."""
         io = self.io
-        b = io.base_xy_yaw()
-        b[2] = self.true_heading()
+        b = self.dr_pose()
         arm = np.array([math.sin(b[2]), -math.cos(b[2])])  # the base's -y (arm side), plan frame
         if (self._cloud().mean(0) - np.asarray(b[:2])) @ arm <= 0:
             return None
         sp.setdefault("reanchors", []).append([float(v) for v in b])
         io.reanchor()
         self.heading_reset()
+        self.dr_reset()
         self.transform_model(lambda xy: G.to_frame(xy, b))
         obs = self.observe(purpose="reposition_check")
         if obs is None or not obs.any():
@@ -2283,9 +2283,30 @@ class FoldTask:
         self.log.info(f"reposition: hem {-near:.2f} m behind the base; driving {100 * d:+.0f} cm so its side "
                       f"ends {100 * self.base_cloth_clearance + 2:.0f} cm from it")
         if abs(d) > 0.005:
-            io.move_base_by(d, hold=False)
+            self.dr_drive(d)
         along = 0.5 * (float(cloud[:, 1].min()) + float(cloud[:, 1].max()))  # level with the shirt's middle
-        return np.array([io.base_xy_yaw()[0], along]), yaw - b[2]
+        return np.array([self._dr[0], along]), yaw - b[2]
+
+    def dr_reset(self):
+        """Dead reckoning for a stance move: position from the wheels' distance along the true
+        heading (gyro), not odometry's own pose. Odometry integrates its position along its own
+        heading, which drifts 10-17 degrees over the turns on carpet: run 20261207-165716's 1.4 m
+        leg down past the hem ended 28 cm off in odometry and the model came over 19 cm off."""
+        self._dr = np.asarray(self.io.base_xy_yaw()[:2], float).copy()
+
+    def dr_pose(self):
+        """(x, y, yaw) of the base in the plan frame: dead-reckoned position, true heading."""
+        return np.r_[self._dr, self.true_heading()]
+
+    def dr_drive(self, d, hold=False):
+        """move_base_by(d) along the base's heading, adding the distance the wheels covered to the
+        dead-reckoned position along the true heading."""
+        io = self.io
+        a, th = io.base_xy_yaw(), self.true_heading()
+        io.move_base_by(d, hold=hold)
+        b = io.base_xy_yaw()
+        ds = float((np.asarray(b[:2]) - a[:2]) @ [math.cos(a[2]), math.sin(a[2])])
+        self._dr = self._dr + ds * np.array([math.cos(th), math.sin(th)])
 
     def heading_reset(self):
         """Start tracking the base heading from here (the start of a move, or a re-anchor)."""
@@ -2350,6 +2371,7 @@ class FoldTask:
         fold model up with the cloth. Turns close on the base gyro (true_heading)."""
         io = self.io
         self.heading_reset()
+        self.dr_reset()
         route = sp.get("route", [sp["turn"]])
         headings = sp.get("headings", [sp["pose"][2]])
         self.log.info(f"reposition ({sp.get('kind', 'side')}): to ({sp['pose'][0]:+.2f}, {sp['pose'][1]:+.2f}) heading "
@@ -2359,7 +2381,12 @@ class FoldTask:
         clear = getattr(io, "clear_lift", None)
         io._raise_clear(0.98 if clear is None else clear)
         io.send({"wrist_extension": 0.0, "joint_wrist_pitch": PITCH_DOWN, "joint_wrist_yaw": 0.0})
-        io.move_base_to_x(route[0][0])
+        for _ in range(3):  # along the current heading to the first turn point (move_base_to_x)
+            b = self.dr_pose()
+            d = (route[0][0] - b[0]) / max(math.cos(b[2]), 0.5)
+            if abs(d) < 0.005:
+                break
+            self.dr_drive(d, hold=True)
         legs = [np.asarray(p, float) for p in [*route[1:], sp["pose"][:2]]]
         headings = list(headings)
         for i in range(len(legs)):
@@ -2367,19 +2394,20 @@ class FoldTask:
             self.turn_to(yaw)  # the turn is open loop: check and correct the heading before driving
             h = np.array([math.cos(yaw), math.sin(yaw)])
             for _ in range(3):
-                b = io.base_xy_yaw()
+                b = self.dr_pose()
                 d = float((np.array(goal[:2]) - b[:2]) @ h)
                 if abs(d) < 0.005:
                     break
-                io.move_base_by(d, hold=False)
-            self.ev("reposition_leg", goal=list(goal[:2]), heading=yaw, base=io.base_xy_yaw())
+                self.dr_drive(d)
+            self.ev("reposition_leg", goal=list(goal[:2]), heading=yaw, base=self.dr_pose(), odom=io.base_xy_yaw())
             if sp.get("kind") == "bottom" and i == len(legs) - 2:
                 nxt = self._hem_check(sp, legs[-1], headings[-1])
                 if nxt is not None:
                     legs[-1], headings[-1] = nxt
-        b = io.base_xy_yaw()
-        b[2] = self.true_heading()  # the model goes into the new frame at the base's real heading
-        self.ev("reposition_reached", base=b, planned=sp["pose"], odom_yaw=float(io.base_xy_yaw()[2]))
+        # The model goes into the new frame at the base's real heading and dead-reckoned position.
+        b = self.dr_pose()
+        self.ev("reposition_reached", base=b, planned=sp["pose"], odom=io.base_xy_yaw(),
+                odom_yaw=float(io.base_xy_yaw()[2]))
         sp["reanchor_pose"] = [float(v) for v in b]  # old plan frame -> new: G.to_frame(p, reanchor_pose)
         io.reanchor()
         self.transform_model(lambda xy: G.to_frame(xy, b))
