@@ -466,3 +466,46 @@ def test_a_route_under_the_aimed_clearance_but_clear_of_the_cloth_still_drives()
         else ["cloth 0.03 m from the base's side"]
     assert t.reposition() is True
     assert "tight_clearance" in seen
+
+
+def test_a_small_separate_blob_is_not_the_shirt():
+    # Runs 20261207-164945 to 165538: a red strip 10 cm from the base, 24 cells against the
+    # shirt's ~40000, stopped every run as "cloth under the base".
+    bev = np.zeros((200, 200), bool)
+    bev[20:180, 30:150] = True  # the shirt
+    bev[100:120, 160:180] = True  # a piece of it lying apart, 2% of the shirt: kept
+    bev[5:8, 190:193] = True  # tape
+    m, dropped = G.cloth_components(bev, 0.02)
+    assert m[100:120, 160:180].all() and m[20:180, 30:150].all() and not m[5:8, 190:193].any()
+    assert len(dropped) == 1 and dropped[0][0] == 9
+
+
+def test_a_shirt_past_reach_is_driven_to_by_the_shortfall():
+    # Run 20261207-165137: the sleeves 0.86 m out, the arm reaching 0.78: the plan stopped.
+    t, io = _task()
+    t.approach = True
+    t.realigned_folds = len(t.folds_done)
+    assert t.approach_shirt() is None  # in reach where it lies
+    ends = [io.ext_max - io.offs[pt][1] for pt in t.pitches if pt in io.offs]
+    front = [st for st in t.steps if st.get("stance") not in ("side", "side2")]
+    far0 = max(-p[1] for st in front for p in (st["grasp"], G.target_for(st["grasp"], t.folds[st["fold"]])))
+    t.transform_model(lambda xy: xy + [0.0, -(max(ends) - 0.02 - far0) - 0.10])  # laid 10 cm past reach
+    far = max(-p[1] for st in front for p in (st["grasp"], G.target_for(st["grasp"], t.folds[st["fold"]])))
+    y0 = io.base_xy_yaw()[1]
+    seen = []
+    t.ev = lambda kind, **d: seen.append((kind, d))
+    assert t.approach_shirt() is True
+    d = dict(seen)["approach"]
+    assert d["shortfall"] == pytest.approx(0.10)
+    assert "reposition_reached" in dict(seen)
+
+
+def test_a_shirt_past_reach_with_cloth_in_the_way_stops():
+    t, io = _task()
+    t.approach = True
+    ends = [io.ext_max - io.offs[pt][1] for pt in t.pitches if pt in io.offs]
+    near = -t.flat_pts[:, 1].max()
+    t.transform_model(lambda xy: xy + [0.0, -max(ends)])  # well past reach
+    t.flat_pts = np.vstack([t.flat_pts, [[0.0, -near]]])  # cloth left where the shirt's edge was: on the way
+    assert t.approach_shirt() is False
+    assert not [c for c in io.calls if c[0] in ("to_x", "rotate", "by")]
