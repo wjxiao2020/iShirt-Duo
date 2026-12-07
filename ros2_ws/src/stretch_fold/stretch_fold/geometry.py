@@ -72,73 +72,6 @@ def reflect(xy, a, b, side_point):
     return xy
 
 
-def plan_from_landmarks(L):
-    """Standard one-arm t-shirt fold (same as sim/stage3_shirt_fold.py, returning points).
-
-    Returns (steps, folds). steps: list of dicts {label, grasp (xy), fold (index)}.
-    folds: list of (a, b, flap_point): line a-b, flap = side of flap_point.
-    """
-    L = {k: np.asarray(v, float) for k, v in L.items()}
-    W = L["hem_right"][0] - L["hem_left"][0]
-    cx = 0.5 * (L["hem_left"][0] + L["hem_right"][0])
-    hem_y = 0.5 * (L["hem_left"][1] + L["hem_right"][1])
-    sh_y = 0.5 * (L["shoulder_left"][1] + L["shoulder_right"][1])
-    up = np.array([0.0, np.sign(sh_y - hem_y)])
-    third = W / 6.0
-    sleeve_l = 0.5 * (L["sleeve_left_high"] + L["sleeve_left_low"])
-    sleeve_r = 0.5 * (L["sleeve_right_high"] + L["sleeve_right_low"])
-    hem_mid = np.array([cx, hem_y]) + 0.01 * up
-    sh_l = L["shoulder_left"] + np.array([0.02, 0]) - 0.03 * up
-    sh_r = L["shoulder_right"] + np.array([-0.02, 0]) - 0.03 * up
-    hem_l = L["hem_left"] + np.array([0.01, 0]) + 0.01 * up
-    hem_r = L["hem_right"] + np.array([-0.01, 0]) + 0.01 * up
-    folds = [
-        (L["armpit_left"], L["shoulder_left"], sleeve_l),
-        (L["armpit_right"], L["shoulder_right"], sleeve_r),
-        (np.array([cx - third, hem_y]), np.array([cx - third, sh_y]), hem_l),
-        (np.array([cx + third, hem_y]), np.array([cx + third, sh_y]), hem_r),
-        (np.array([cx - 1, 0.5 * (hem_y + sh_y)]), np.array([cx + 1, 0.5 * (hem_y + sh_y)]), hem_mid),
-    ]
-    steps = [
-        {"label": "1/7 Left sleeve in", "grasp": sleeve_l, "fold": 0},
-        {"label": "2/7 Right sleeve in", "grasp": sleeve_r, "fold": 1},
-        {"label": "3/7 Left side: hem corner", "grasp": hem_l, "fold": 2},
-        {"label": "4/7 Left side: shoulder", "grasp": sh_l, "fold": 2},
-        {"label": "5/7 Right side: hem corner", "grasp": hem_r, "fold": 3},
-        {"label": "6/7 Right side: shoulder", "grasp": sh_r, "fold": 3},
-        {"label": "7/7 Hem up to shoulders", "grasp": hem_mid, "fold": 4},
-    ]
-    return steps, folds
-
-
-def plan_towel(L, inset=0.015):
-    """Square towel folded into quarters with one arm: left half over right, then far half
-    toward the robot. L: near_left, near_right, far_left, far_right (near = robot side).
-
-    Same (steps, folds) format as plan_from_landmarks. Both fold lines are mid-lines of the
-    towel, so the second one still bisects the doubled right half after the first fold.
-    """
-    L = {k: np.asarray(v, float) for k, v in L.items()}
-    nl, nr, fl, fr = L["near_left"], L["near_right"], L["far_left"], L["far_right"]
-    c = 0.25 * (nl + nr + fl + fr)
-    toward = lambda p, q: p + inset * (q - p) / max(np.linalg.norm(q - p), 1e-9)
-    near_mid, far_mid = 0.5 * (nl + nr), 0.5 * (fl + fr)
-    left_mid, right_mid = 0.5 * (nl + fl), 0.5 * (nr + fr)
-    folds = [
-        (near_mid, far_mid, left_mid),   # vertical mid-line; the left half is the flap
-        (left_mid, right_mid, far_mid),  # horizontal mid-line; the far half is the flap
-    ]
-    # After fold 0 the cloth is the right half, doubled: its far edge runs far_mid -> far_right.
-    far_right_q = 0.5 * (far_mid + right_mid)  # centre of the far-right quarter
-    steps = [
-        {"label": "1/4 Left half over: near-left corner", "grasp": toward(nl, c), "fold": 0},
-        {"label": "2/4 Left half over: far-left corner", "grasp": toward(fl, c), "fold": 0},
-        {"label": "3/4 Far half down: far-right corner", "grasp": toward(fr, far_right_q), "fold": 1},
-        {"label": "4/4 Far half down: far crease end", "grasp": toward(far_mid, far_right_q), "fold": 1},
-    ]
-    return steps, folds
-
-
 def target_for(grasp_xy, fold):
     a, b, _ = fold
     return reflect(np.asarray(grasp_xy)[None], a, b, grasp_xy)[0]
@@ -210,7 +143,7 @@ def shirt_axes(L):
 
 
 def plan_triangle(L, inset=0.015, overshoot=0.03):
-    """Fold in six pick-places (same (steps, folds) format as plan_from_landmarks):
+    """Fold in six pick-places :
 
     1-2. Each sleeve: the middle of the cuff edge, `inset` in toward the body, over the
          armpit-shoulder line.
@@ -267,66 +200,6 @@ def plan_triangle(L, inset=0.015, overshoot=0.03):
 
 # ---- rectangle fold (fold_style:=rectangle): same lay-out and stances as the triangle fold,
 # but folded into a W/2 x H/2 rectangle
-
-def plan_rectangle(L, inset=0.03):
-    """Fold in five pick-places (same (steps, folds) format as plan_from_landmarks):
-
-    1-2. Right sleeve in, then left: the middle of the cuff, `inset` in along the sleeve, over the
-         body's side line (through the armpit, along the shirt), so the whole sleeve lands on the
-         body. (The cuff's shoulder-side corner over the armpit-shoulder line folded the sleeve
-         onto itself, run 20261202-111505; a grasp on the outline itself missed the cloth.)
-    3-4. Left half onto the right half, about the centre line: the left shoulder onto the right
-         shoulder, then the left hem corner onto the right hem corner.
-    5.   Collar down to the hem (fold line half way up).
-
-    "Left" / "right" are by plan-frame x: right = +x, toward the robot's front. Sleeves are done
-    from where the robot parks ("front": collar toward the robot, sleeves near it, carried along
-    the base); right first leaves the base at the -x end, where Reposition goes. Steps 3-5 are
-    done from the shirt's -x side ("side"): there the left half is the near half, so steps 3-4
-    reach out straight across the shirt (near grasp, wrist down; place at the far edge), and the
-    last fold is carried along the base."""
-    P = {k: np.asarray(v, float) for k, v in L.items()}
-    c, u, v, W, H = shirt_axes(P)
-    at = lambda s, t: c + s * u + t * v
-    uv = lambda p: np.array([(p - c) @ u, (p - c) @ v])
-    sides = []
-    for name in ("left", "right"):
-        end = P.get(f"sleeve_{name}_end", P.get(f"sleeve_{name}_high", P.get(f"sleeve_{name}_top")))
-        sides.append((end, P[f"armpit_{name}"], P[f"shoulder_{name}"]))
-    sides.sort(key=lambda s: s[0][0])  # [left (-x), right (+x)]
-    (end_l, arm_l, sh_l), (end_r, arm_r, sh_r) = sides
-
-    def cuff_grasp(end, arm):
-        d = arm - end
-        return end + min(inset, 0.5 * float(np.linalg.norm(d))) * d / max(float(np.linalg.norm(d)), 1e-9)
-
-    folds = [
-        (arm_r, arm_r + v, end_r),  # side line through the armpit, along the shirt; the sleeve is the flap
-        (arm_l, arm_l + v, end_l),
-        (at(0, 0), at(0, 1), at(-0.5 * W, 0.5 * H)),  # centre line, left half is the flap
-        (at(-1, 0.5 * H), at(1, 0.5 * H), at(0, H)),  # half way up, the top is the flap
-    ]
-    # Top edge of the folded half at a quarter of the width: the shoulder line out to the
-    # shoulder, then the sleeve fold line down to the armpit.
-    s_sh, s_arm = uv(sh_r), uv(arm_r)
-    q = 0.25 * W
-    if q <= s_sh[0] or s_arm[0] <= s_sh[0]:
-        top_q = s_sh[1]
-    else:
-        f = min(1.0, (q - s_sh[0]) / (s_arm[0] - s_sh[0]))
-        top_q = s_sh[1] + f * (s_arm[1] - s_sh[1])
-    steps = [
-        {"label": "1/5 Right sleeve in", "grasp": cuff_grasp(end_r, arm_r), "anchor": end_r, "fold": 0, "stance": "front"},
-        {"label": "2/5 Left sleeve in", "grasp": cuff_grasp(end_l, arm_l), "anchor": end_l, "fold": 1, "stance": "front"},
-        # Steps 3-4 fold the half every later fold is laid on: never skipped (see plan_triangle).
-        {"label": "3/5 Left shoulder onto the right shoulder", "grasp": sh_l + inset * u - inset * v, "anchor": sh_l,
-         "fold": 2, "stance": "side", "required": True},
-        {"label": "4/5 Left hem corner onto the right hem corner", "grasp": at(-0.5 * W + inset, inset),
-         "anchor": at(-0.5 * W, 0), "fold": 2, "stance": "side", "required": True},
-        {"label": "5/5 Collar down to the hem", "grasp": at(q, max(0.5 * H + inset, top_q - 2 * inset)),
-         "anchor": at(q, top_q), "fold": 3, "stance": "side"},
-    ]
-    return steps, folds
 
 
 def to_frame(xy, pose):

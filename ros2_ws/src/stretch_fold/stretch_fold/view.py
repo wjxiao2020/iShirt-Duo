@@ -18,7 +18,6 @@ import numpy as np
 # BGR
 RED, GREEN, ORANGE, YELLOW, CYAN, WHITE, GREY = (40, 40, 230), (60, 200, 60), (0, 140, 255), (0, 220, 255), \
     (230, 200, 0), (255, 255, 255), (150, 150, 150)
-TOWEL_ORDER = ("near_left", "near_right", "far_right", "far_left")
 
 
 def project(pts_plan, K, R, t):
@@ -81,11 +80,7 @@ def render(rgb, K, R, t, st: ViewState, rotate=True, width=720):
     if z is not None:
         P = lambda xy: np.r_[np.asarray(xy, float)[:2], z]
         L = st.landmarks or {}
-        # Towel outline / landmarks
-        if all(k in L for k in TOWEL_ORDER):
-            uv, ok = project([P(L[k]) for k in TOWEL_ORDER], K, R, t)
-            if ok.all():
-                cv2.polylines(img, [np.round(uv).astype(np.int32)], True, RED, 3, cv2.LINE_AA)
+        # Landmarks
         for k, xy in L.items():
             uv, ok = project([P(xy)], K, R, t)
             if ok[0]:

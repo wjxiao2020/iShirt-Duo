@@ -23,21 +23,6 @@ def test_birdseye_projects_square_to_table():
     assert abs(area - 0.2 * 0.2) / 0.04 < 0.1
 
 
-def test_reflect_and_plan_targets():
-    L = {"hem_left": [-0.18, -0.18], "hem_right": [0.18, -0.18], "shoulder_left": [-0.16, -0.62],
-         "shoulder_right": [0.16, -0.62], "armpit_left": [-0.18, -0.47], "armpit_right": [0.18, -0.47],
-         "sleeve_left_high": [-0.33, -0.55], "sleeve_left_low": [-0.29, -0.49],
-         "sleeve_right_high": [0.33, -0.55], "sleeve_right_low": [0.29, -0.49]}
-    steps, folds = G.plan_from_landmarks(L)
-    assert len(steps) == 7 and len(folds) == 5
-    # Hem up: the hem-mid grasp lands near the shoulder line.
-    t = G.target_for(steps[6]["grasp"], folds[steps[6]["fold"]])
-    assert abs(t[1] - (-0.62 - 0.01)) < 0.02
-    # Left side fold: hem corner lands right of the fold line at cx - W/6.
-    t = G.target_for(steps[2]["grasp"], folds[2])
-    assert t[0] > -0.06
-
-
 def test_layers_model_counts_folded_stack():
     xs, ys = np.meshgrid(np.arange(-0.1, 0.1, 0.005), np.arange(-0.1, 0.1, 0.005))
     pts = np.c_[xs.ravel(), ys.ravel()]

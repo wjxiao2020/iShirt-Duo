@@ -28,11 +28,6 @@ def test_check_off_or_uncalibrated_gives_no_verdict():
     assert fold_node.FoldTask.holding(_task(finger=-0.063, empty=None)) is None
 
 
-def test_record_mode_still_checks():
-    assert fold_node.FoldTask.holding(_task(finger=-0.240, mode="record")) is False
-    assert fold_node.FoldTask.holding(_task(finger=-0.063, mode="record")) is True
-
-
 def test_gripper_frame_recorded_at_the_closed_pinch(tmp_path):
     """Raw D405 depth + pose saved before any lift (data for a no-lift grasp check)."""
     import json as _json

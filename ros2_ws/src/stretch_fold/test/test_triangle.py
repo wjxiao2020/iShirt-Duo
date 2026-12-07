@@ -190,7 +190,7 @@ def _task(slip=0.0, gyro=None):
     t.observe = lambda purpose: G.raster(t._cloud(), GX, GY, RES)  # camera sees the model exactly
     t.last_obs = None
     t.obs_folds = t.realigned_folds = 0
-    t.look_mode, t.aim_looks, t.front_ty, t.table_z = "sides", True, -0.52, 0.0
+    t.front_ty, t.table_z = -0.52, 0.0
     t.pitches, io.offs, io.ext_max = [fold_node.PITCH_DOWN], {fold_node.PITCH_DOWN: [0.0, -0.12, -0.2]}, 0.75
     return t, io
 
@@ -315,10 +315,11 @@ def test_second_sleeve_grasp_follows_the_shirt_after_the_first_fold():
     t.view = type("V", (), {})()
     planned = np.array(t.steps[1]["grasp"], float)
     shift = np.array([-0.035, 0.02])  # base slip / tug: the shirt now sits 3.5 cm to -x, 2 cm to +y
-    t.observe = lambda purpose: G.raster(t._cloud() + shift, GX, GY, RES)
+    t.observe = lambda purpose, looks=None: G.raster(t._cloud() + shift, GX, GY, RES)
+    t.look_from = lambda bx: (bx, 0.0, -0.9)
     seen = []
     t.step_pitches = lambda g, tgt: (fold_node.PITCH_DOWN, fold_node.PITCH_DOWN)
-    t.pick_place = lambda grasp, tgt, label, low=False, measured=False: seen.append(np.asarray(grasp))
+    t.pick_place = lambda grasp, tgt, label, low=False: seen.append(np.asarray(grasp))
     assert t.do_step(1) is True
     assert seen[0] == pytest.approx(planned + shift, abs=0.025)  # corner grasps go EDGE_INSET (2 cm) inside
     assert t.realigned_folds == 1
@@ -326,8 +327,9 @@ def test_second_sleeve_grasp_follows_the_shirt_after_the_first_fold():
     # without another one.
     assert t.folds_done == [0, 1]
     t.obs_folds = 2
-    t.observe = lambda purpose: (_ for _ in ()).throw(AssertionError("no second look"))
+    t.observe = lambda purpose, looks=None: (_ for _ in ()).throw(AssertionError("no second look"))
     t.steps[2]["stance"] = "front"
+    t.last_look_bx = float(t.steps[2]["grasp"][0])  # that look was taken from about there
     assert t.do_step(2) is True and t.realigned_folds == 2
 
 
@@ -364,7 +366,7 @@ def test_a_grasp_far_along_the_base_gets_a_look_from_there():
     t.folds_done, t.side = [0], None
     t.attempts, t.grasp_failures, t.skipped_steps, t.grasp_miss_m = {}, [], set(), 0.03
     t.view = type("V", (), {})()
-    t.look_mode, t.last_look_bx, t.obs_folds = "front", 0.0, 1
+    t.last_look_bx, t.obs_folds = 0.0, 1
     t.last_obs = G.raster(t._cloud(), GX, GY, RES)
     io.base_frame = "base_link"
     io.lookup = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("no tf"))
@@ -390,29 +392,6 @@ def test_near_polyline_masks_the_gripper_only():
 def test_hem_corners_are_required():
     steps, _ = G.plan_triangle(landmarks())
     assert [k for k, st in enumerate(steps) if st.get("required")] == [2, 3]
-
-
-def test_unreachable_hem_corner_stops_instead_of_skipping():
-    """Run 142757: step 4 skipped, then the later folds went onto half a triangle."""
-    t, io = _task()
-    t.skip_unreachable, t.skipped_steps, t.side["done"] = True, set(), True
-    errors = []
-    t.log.error = lambda msg: errors.append(msg)
-    t.check_reach = lambda k: k != 3  # far hem corner out of reach
-    t.reach_shortfall = lambda xy: 0.05
-    assert t.check_reach_or_skip(3) is False
-    assert 3 not in t.skipped_steps
-    assert "move the shirt 8 cm toward the robot" in errors[-1]
-    assert t.check_reach_or_skip(5) is True  # a later step that is not required still skips
-    t.check_reach = lambda k: False
-    assert t.check_reach_or_skip(5) is True and 5 in t.skipped_steps
-
-
-def test_sim_eval_maps_side_frame_back_to_odom():
-    from stretch_fold import sim_eval
-    pose = (-0.57, -0.79, 1.58)
-    p = np.array([[0.1, -0.3], [-0.4, -0.9]])
-    assert sim_eval.to_odom(G.to_frame(p, pose), pose) == pytest.approx(p)
 
 
 def test_a_blocked_stance_steps_out_while_its_steps_stay_in_reach():

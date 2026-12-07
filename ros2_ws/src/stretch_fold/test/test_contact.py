@@ -125,45 +125,6 @@ def test_lower_to_stops_at_lift_limit():
     assert lift.goals == [pytest.approx(0.160)]  # no repeated goals at the limit
 
 
-def test_touch_down_finds_the_bin_and_raises_lift_limit():
-    # stretch-se3-3134 with the bin on: model floor at lift 0.142, arm stops at ~0.158.
-    lift = Lift(stop=0.158)
-    io = _io(lift)
-    r = io.touch_down(floor_z=0.0)
-    assert r["contact"] and r["stop"] == "contact"
-    assert r["model_lift"] == pytest.approx(0.142)
-    assert r["lift"] == pytest.approx(0.158)
-    assert r["z"] == pytest.approx(0.016)
-    assert io.lift_lo() == pytest.approx(0.160)
-    assert lift.q == pytest.approx(0.98)  # back in the work pose
-
-
-def test_touch_down_limits_only_its_wrist_pitch():
-    # Pitched forward the lift goes ~12 cm lower for the same height; a tray at the foot of the mast
-    # stops the carriage there. That stop must not apply to wrist-down grasps, and vice versa.
-    io = _io(Lift(stop=0.134))
-    r = io.touch_down(floor_z=0.0, pitch=-1.05)
-    assert r["contact"] and r["pitch"] == -1.05
-    assert io.lift_lo(-1.05) == pytest.approx(0.136)
-    assert io.lift_lo(fold_node.PITCH_DOWN) == pytest.approx(0.1)
-    assert io.pitch == fold_node.PITCH_DOWN  # back in the work pose
-    assert io.lift_range == (0.1, 1.09)
-
-
-def test_touch_down_stop_above_start_height():
-    lift = Lift(stop=0.25)  # something tall under the arm: stops on the first (fast) move
-    io = _io(lift)
-    r = io.touch_down(floor_z=0.0)
-    assert r["contact"] and r["lift"] == pytest.approx(0.25) and r["steps"] == 0
-
-
-def test_touch_down_without_a_stop_keeps_limits():
-    io = _io(Lift())
-    r = io.touch_down(floor_z=0.0)
-    assert not r["contact"] and io.lift_lo() == pytest.approx(0.1)
-    assert r["lift"] == pytest.approx(0.142 - 0.04)
-
-
 EMPTY = -0.2936  # empty close on stretch-se3-3134
 TEE = -0.2839  # one bite of the white tee after the lift
 
@@ -245,15 +206,6 @@ def test_vision_log_mode_records_but_does_not_decide():
     assert fold_node.FoldTask.holding(t) is False and t.events[0][1]["vision"] is True
 
 
-def test_grasp_height_never_below_touch_down():
-    t = types.SimpleNamespace(table_z=0.0, layer_t=0.002, grasp_dz=-0.004, reach_z_min={})
-    assert fold_node.FoldTask.grasp_z(t, 1) == pytest.approx(0.0)
-    t.reach_z_min = {fold_node.PITCH_DOWN: 0.018}
-    assert fold_node.FoldTask.grasp_z(t, 1) == pytest.approx(0.018)
-    assert fold_node.FoldTask.grasp_z(t, 12) == pytest.approx(0.022)  # thick stack: model wins
-    assert fold_node.FoldTask.grasp_z(t, 1, pitch=-1.05) == pytest.approx(0.0)  # found wrist down only
-
-
 class TimedLift(Lift):
     """Lift that also records each goal's duration (s) and per-joint speeds (what the driver uses)."""
 
@@ -283,12 +235,6 @@ def test_unguarded_moves_keep_normal_speed():
     lift = TimedLift(q=0.24)
     _io(lift).lower_to(0.0)
     assert lift.speeds == [[]]
-
-
-def test_touch_down_drops_slowly_from_the_work_pose():
-    lift = TimedLift()
-    _io(lift).touch_down(floor_z=0.0)
-    assert lift.speeds[lift.goals.index(pytest.approx(0.182))] == [pytest.approx(fold_node.StretchIO.DROP_SPEED)]
 
 
 def test_low_look_stops_on_contact_and_still_aims_the_head():

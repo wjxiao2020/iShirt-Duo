@@ -1,4 +1,5 @@
-"""Towel segmentation on a small table (segment=table_depth) and towel corners/plan."""
+"""Depth-gated colour segmentation (segment_table_depth) and camera re-levelling, on a synthetic
+square of pale cloth lying on a surface with a differently coloured floor around it."""
 import math
 
 import cv2
@@ -56,9 +57,15 @@ def render(towel_c=(0.02, -0.38), towel_deg=6.0, towel_rgb=(200, 186, 160), side
 
 
 def corners(mask, K, R, t):
+    """Area (m^2) and the four corners (plan frame) of the largest segmented blob's minimum-area rectangle."""
     bev, _ = G.birdseye(mask, K, R, t, TZ, P.GRID_X, P.GRID_Y, P.GRID_RES)
-    det, _ = P.towel_corners_from_mask(bev)
-    return det, np.array([det[k] for k in ("near_left", "near_right", "far_left", "far_right")])
+    cnts, _ = cv2.findContours(bev.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    cnts = [c for c in cnts if cv2.contourArea(c) * P.GRID_RES ** 2 > 0.01]
+    if not cnts:
+        raise RuntimeError("no cloth found")
+    c = max(cnts, key=cv2.contourArea)
+    xy = P.grid_to_xy(c.reshape(-1, 2)).astype(np.float32)
+    return {"_area_m2": float(cv2.contourArea(c) * P.GRID_RES ** 2)}, cv2.boxPoints(cv2.minAreaRect(xy)).astype(float)
 
 
 def worst_corner_err(cs, truth):
@@ -81,47 +88,23 @@ def test_table_depth_finds_pale_towel_on_small_table(name, kw):
     assert 0.08 < det["_area_m2"] < 0.11, name
 
 
-def test_saturation_merges_floor_behind_small_table():
-    """The bug this replaces: the coloured floor around a small table counts as cloth."""
-    rgb, depth, K, R, t = render()
-    det, _ = corners(P.segment(rgb), K, R, t)
-    assert det["_area_m2"] > 0.2  # far bigger than the 0.10 m^2 towel
-
-
 def test_table_depth_empty_table_finds_nothing():
     rgb, depth, K, R, t = render(towel_rgb=None)
     m = P.segment_table_depth(rgb, depth, K, R, t, TZ)
-    bev, _ = G.birdseye(m, K, R, t, TZ, P.GRID_X, P.GRID_Y, P.GRID_RES)
     with pytest.raises(RuntimeError):
-        P.towel_corners_from_mask(bev)
+        corners(m, K, R, t)
 
 
-def test_towel_plan_folds_into_quarters():
-    rgb, depth, K, R, t = render(towel_deg=8.0)
-    m = P.segment_table_depth(rgb, depth, K, R, t, TZ)
-    bev, _ = G.birdseye(m, K, R, t, TZ, P.GRID_X, P.GRID_Y, P.GRID_RES)
-    det, _ = P.towel_corners_from_mask(bev)
-    steps, folds = G.plan_towel({k: v for k, v in det.items() if not k.startswith("_")})
-    assert len(steps) == 4
-    # Each first-fold grasp lands on the matching right-hand corner.
-    for st, dst in zip(steps[:2], ("near_right", "far_right")):
-        assert np.linalg.norm(G.target_for(st["grasp"], folds[st["fold"]]) - det[dst]) < 0.03
-    pts = G.mask_points(bev, P.GRID_X, P.GRID_Y, P.GRID_RES)
-    folded = G.raster(G.apply_folds(pts, folds), P.GRID_X, P.GRID_Y, P.GRID_RES)
-    assert abs(folded.sum() / bev.sum() - 0.25) < 0.03
-
-
-def test_view_render_projects_corners_onto_towel():
-    """The Fold view draws the detected corners where the towel is in the live image."""
+def test_view_render_projects_points_onto_the_cloth():
+    """The Fold view draws plan-frame points where they are in the live image."""
     from stretch_fold import view as V
     rgb, depth, K, R, t = render(towel_deg=8.0)
     m = P.segment_table_depth(rgb, depth, K, R, t, TZ)
     det, cs = corners(m, K, R, t)
     st = V.ViewState()
     st.table_z, st.status = TZ, "test"
-    st.landmarks = {k: v for k, v in det.items() if not k.startswith("_")}
-    steps, folds = G.plan_towel(st.landmarks)
-    st.step, st.grasp, st.place = steps[0]["label"], steps[0]["grasp"], G.target_for(steps[0]["grasp"], folds[0])
+    st.landmarks = {f"corner_{i}": c for i, c in enumerate(cs)}
+    st.step, st.grasp, st.place = "1/1 test", cs.mean(0), cs[0]
     out = V.render(rgb, K, R, t, st, rotate=False, width=rgb.shape[1])
     assert out.shape == rgb.shape
     uv, ok = V.project(np.c_[cs, np.full(4, TZ)], K, R, t)
