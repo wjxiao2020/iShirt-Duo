@@ -61,6 +61,7 @@ from trajectory_msgs.msg import JointTrajectoryPoint
 
 from stretch_fold import geometry as G
 from stretch_fold import edge_check as EC
+from stretch_fold import refind as RF
 from stretch_fold import grasp_vision as GV
 from stretch_fold import robot_model as RM
 from stretch_fold import view as V
@@ -1210,6 +1211,8 @@ class FoldTask:
         self.side = None  # side stance (G.side_stance) for fold_style:=triangle / rectangle, set in plan()
         self.shirt_min_iou = p("shirt_min_iou")
         self.blob_min_frac, self.approach = p("blob_min_frac"), p("approach")
+        self.refind_on = p("refind")
+        self._refound = {}  # step index -> observation it was last re-found on
         self.skip_unreachable = p("skip_unreachable")
         self.skipped_steps = set()  # step indices CheckReach skipped (skip_unreachable)
         self.obs_folds = 0  # len(folds_done) when last_obs was taken
@@ -2974,6 +2977,57 @@ class FoldTask:
         pts = G.mask_points(er if er.any() else mask, *self.grid)
         return pts[np.argmin(np.linalg.norm(pts - np.asarray(xy), axis=1))]
 
+    def refind_step(self, k):
+        """Move step k's anchor, grasp and fold line onto the cloth in the latest look (RF.refind):
+        the folded shape drifts from the model's prediction fold by fold, and realign only shifts and
+        turns the whole model. Once per look, only after a fold, and only for a fold line no earlier
+        step has used (a shared line is fixed by then). True if the step was moved."""
+        obs = self.last_obs
+        if not getattr(self, "refind_on", False) or not self.folds_done or obs is None or not obs.any():
+            return False
+        if self.obs_folds != len(self.folds_done) or self._refound.get(k) == self.n_obs:
+            return False
+        self._refound[k] = self.n_obs
+        st, i = self.steps[k], self.steps[k]["fold"]
+        if st.get("anchor") is None or any(self.steps[j]["fold"] == i for j in range(k)):
+            return False
+        pred = G.raster(self._cloud(), *self.grid)
+        r, info = RF.refind(st["anchor"], st["grasp"], self.folds[i], pred, obs, self.grid)
+        brief = {k_: info[k_] for k_ in ("corners", "matched", "points")}
+        if r is None:
+            self.log.warn(f"{st['label']}: not re-found on the cloth ({info['why']}); using the model's step")
+            self.ev("refind", step=st["label"], obs=self.n_obs, applied=False, why=info["why"], **brief)
+            return False
+        old = (np.asarray(st["anchor"], float), np.asarray(st["grasp"], float), self.folds[i])
+        self._draw_refind(k, pred, obs, old, r)
+        st["anchor"], st["grasp"], self.folds[i] = r["anchor"], r["grasp"], r["fold"]
+        self.ev("refind", step=st["label"], obs=self.n_obs, applied=True, how=r["how"],
+                anchor_cm=round(100 * r["anchor_moved"], 1), target_cm=round(100 * r["target_moved"], 1),
+                turn_deg=round(r["turn_deg"], 1), anchor=r["anchor"], grasp=r["grasp"],
+                fold=[np.asarray(v).tolist() for v in r["fold"]], **brief)
+        self.log.info(f"{st['label']}: re-found on the cloth ({r['how']}): anchor moved {100 * r['anchor_moved']:.1f} cm, "
+                      f"target {100 * r['target_moved']:.1f} cm, fold line turned {r['turn_deg']:+.1f} deg")
+        self._save()
+        return True
+
+    def _draw_refind(self, k, pred, obs, old, new):
+        """refind_<step>_obs<n>.png: observed cloth (grey), predicted outline (red), the model's
+        anchor and fold line (red) and the re-found ones (green). Plan grid, +y up."""
+        if not self.out:
+            return
+        import cv2
+        gx, gy, res = self.grid
+        img = np.where(obs[..., None], 170, 30).astype(np.uint8).repeat(3, axis=2)
+        cs, _ = cv2.findContours(pred.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+        cv2.drawContours(img, cs, -1, (0, 0, 255), 1)
+        px = lambda p: (int(round((p[0] - gx[0]) / res)), int(round((p[1] - gy[0]) / res)))
+        for (anchor, grasp, fold), col in ((old, (0, 0, 255)), ((new["anchor"], new["grasp"], new["fold"]), (0, 200, 0))):
+            cv2.line(img, px(fold[0]), px(fold[1]), col, 1)
+            cv2.circle(img, px(anchor), 4, col, -1)
+            cv2.circle(img, px(grasp), 2, (255, 255, 0), -1)
+        cv2.circle(img, px(new["target"]), 4, (0, 200, 0), 1)
+        cv2.imwrite(str(self.out / f"refind_{k + 1}_obs{self.n_obs}.png"), np.flipud(img))
+
     def do_step(self, k):
         """One pick-place. Grasp check: if the planned grasp point is > grasp_miss_m from the cloth
         in the latest observation, log GRASP FAILURE and fail; the Retry decorator re-runs this
@@ -3018,6 +3072,10 @@ class FoldTask:
             # was the body next to the fold line, so the sleeve "needed no move" and was never folded.
             self.realign(self.last_obs, f"{st['label']}: retry")
             fold = self.folds[st["fold"]]
+        if self.refind_step(k):
+            fold = self.folds[st["fold"]]
+            self.view.grasp = np.asarray(st["grasp"], float)
+            self.view.place, self.view.fold_line = G.target_for(st["grasp"], fold), (fold[0], fold[1])
         grasp = np.asarray(st["grasp"], float)
         # Did the previous attempt at this step close on nothing (post-lift check)?
         post_lift_miss = attempt > 1 and any(f.get("step") == st["label"] and f.get("post_lift")
@@ -3386,6 +3444,9 @@ class FoldNode(Node):
         dp("pickup_lift", 0.02)
         # Mask pieces smaller than this fraction of the largest are not the shirt (tape, a sock, glare).
         dp("blob_min_frac", 0.02)
+        # Before each grasp after a fold, re-find the step's anchor, target and fold line on the cloth as
+        # it looks now (refind.py) instead of trusting the fold model's prediction of the folded shape
+        dp("refind", True)
         # Shirt laid past the arm's reach from where the robot parked: drive toward it, just enough.
         dp("approach", True)
         dp("shirt_min_iou", 0.6)  # reject landmark sets whose template fit is worse
