@@ -1195,7 +1195,7 @@ class FoldTask:
         if self.far_stance not in ("bottom", "side"):
             raise ValueError(f"far_stance must be bottom or side, not {self.far_stance!r}")
         self._base_half_width_param = p("base_half_width")  # fallback without a URDF (base_geom)
-        self.base_cloth_clearance = p("base_cloth_clearance")
+        self.base_cloth_clearance, self.base_cloth_margin = p("base_cloth_clearance"), p("base_cloth_margin")
         self.lay_height_ratio, self.pickup_lift = p("lay_height_ratio"), p("pickup_lift")
         self.side = None  # side stance (G.side_stance) for fold_style:=triangle / rectangle, set in plan()
         self.shirt_min_iou = p("shirt_min_iou")
@@ -1857,9 +1857,11 @@ class FoldTask:
         self.ev("front_clearance", gap=gap, needs=self.base_cloth_clearance, drive_x=[lo, hi])
         if gap >= self.base_cloth_clearance:
             return True
-        self.log.error(f"the shirt is {100 * gap:.0f} cm from the base's side where it drives "
-                       f"(needs {100 * self.base_cloth_clearance:.0f} cm): move the shirt "
-                       f"{100 * (self.base_cloth_clearance - gap) + 1:.0f} cm away from the robot and run again")
+        if gap >= self.cloth_margin():
+            self._tight("front drive", [f"cloth {gap:.2f} m from the base's side"])
+            return True
+        self.log.error(f"the shirt is under the base where it drives ({100 * gap:.0f} cm from its side): "
+                       f"move the shirt {100 * (self.cloth_margin() - gap) + 1:.0f} cm away from the robot and run again")
         return False
 
     def reach_planned(self, k, quiet=False):
@@ -2069,10 +2071,21 @@ class FoldTask:
         """Nearest the side stance may stand to the cloth: the base's side plus base_cloth_clearance."""
         return self.base_half_width + self.base_cloth_clearance
 
-    def _side_limits(self):
-        """side_stance limits: far edge within the arm's reach (2 cm margin), base side >= base_cloth_clearance off the cloth."""
+    def _side_limits(self, stance="side"):
+        """side_stance limits: the grasp and place points of the folds still to do from that stance
+        within the arm's reach (2 cm margin), base side >= base_cloth_clearance off the cloth."""
         ends = [self.io.ext_max - self.io.offs[pt][1] for pt in self.pitches if pt in self.io.offs]
-        return {"max_far": max(ends) - 0.02 if ends else None, "min_standoff": self.side_standoff_min()}
+        return {"max_far": max(ends) - 0.02 if ends else None, "min_standoff": self.side_standoff_min(),
+                "reach_pts": self.stance_points(stance)}
+
+    def stance_points(self, stance):
+        """Grasp and place points (N, 2) of the steps still to do from `stance` (not skipped)."""
+        skipped = getattr(self, "skipped_steps", set())
+        pts = []
+        for k, st in enumerate(getattr(self, "steps", None) or []):
+            if st.get("stance") == stance and k not in skipped:
+                pts += [np.asarray(st["grasp"], float), G.target_for(st["grasp"], self.folds[st["fold"]])]
+        return np.array(pts).reshape(-1, 2)
 
     def away_stance(self, cloud, standoff=None):
         """The stance for the steps out of reach from the front (far_stance): the shirt's side
@@ -2098,9 +2111,11 @@ class FoldTask:
         _, u, _, _, _ = G.shirt_axes(self.landmarks)
         return G.side_stance(cloud, u, standoff, **lim)
 
-    def side_clearance(self, cloud):
-        """Problems (list of str) with driving to self.side: cloth in the way of the drive along
-        the current heading, of the turn, or of the drive along the new heading."""
+    def side_clearance(self, cloud, clearance=None):
+        """Problems (list of str) with driving to self.side: cloth within `clearance` (default
+        base_cloth_clearance) of the drive along the current heading, of the turn, or of the drive
+        along the new heading."""
+        c = self.base_cloth_clearance if clearance is None else clearance
         sp, problems = self.side, []
         (tx, ty), (px, py, yaw) = sp["turn"], sp["pose"]
         bx, by, _ = self.io.base_xy_yaw()
@@ -2110,7 +2125,7 @@ class FoldTask:
             found = []
             for route in sp.get("routes", [sp["route"]]):
                 found = G.route_problems(cloud, (bx, by), route, (px, py), self.base_half_width,
-                                         self.base_geom()[1] + self.base_cloth_clearance, self.base_cloth_clearance)
+                                         self.base_geom()[1] + c, c)
                 if not found:
                     sp["route"], sp["turn"] = route, route[0]
                     return []
@@ -2121,17 +2136,28 @@ class FoldTask:
         on = (cloud[:, 0] > lo - self.base_half_width) & (cloud[:, 0] < hi + self.base_half_width)
         if on.any():
             gap = float(np.min(np.abs(cloud[on, 1] - by)))
-            if gap < self.base_half_width + self.base_cloth_clearance:
+            if gap < self.base_half_width + c:
                 problems.append(f"cloth {gap:.2f} m from the drive line to the turn point")
         # 2. The turn.
         d = float(np.min(np.linalg.norm(cloud - [tx, ty], axis=1)))
-        turn_r = self.base_geom()[1] + self.base_cloth_clearance
+        turn_r = self.base_geom()[1] + c
         if d < turn_r:
             problems.append(f"cloth {d:.2f} m from the turn point (needs {turn_r:.2f})")
         # 3. Along the new drive line: the standoff from the nearest cloth.
-        if sp.get("standoff", self.side_standoff) < self.side_standoff_min() - 1e-6:
+        if sp.get("standoff", self.side_standoff) < self.base_half_width + c - 1e-6:
             problems.append(f"standoff {sp.get('standoff', self.side_standoff):.2f} m too small for the base")
         return problems
+
+    def cloth_margin(self):
+        """The least gap the base may pass the cloth by: base_cloth_margin (default 0, i.e. not
+        over it). base_cloth_clearance is only what the stance and route aim for."""
+        return getattr(self, "base_cloth_margin", 0.0)
+
+    def _tight(self, where, problems):
+        self.log.warn(f"{where}: less than {100 * self.base_cloth_clearance:.0f} cm between the base and the cloth "
+                      "(" + "; ".join(problems) + "); clear of it, so driving on")
+        self.ev("tight_clearance", where=where, problems=problems, aim=self.base_cloth_clearance,
+                margin=self.cloth_margin())
 
     STANDOFF_STEP = 0.02  # m: how much farther out each retry of a blocked stance stands
     STANDOFF_MAX = 0.60  # m: never farther than this from the cloth
@@ -2166,8 +2192,15 @@ class FoldTask:
         # is for stay in reach (run 20261207-164208 stopped over 1 cm on its one try).
         skipped = getattr(self, "skipped_steps", set())
         todo = [k for k, st in enumerate(self.steps) if st.get("stance") == "side" and k not in skipped]
-        rejected, standoff = [], float(sp.get("standoff", self.side_standoff))
-        while problems:
+        # base_cloth_clearance is the aim, not a gate: the nearest stance that meets it while the
+        # steps stay in reach; else the nearest whose route clears the cloth at all (cloth_margin).
+        rejected, standoff, fallback = [], float(sp.get("standoff", self.side_standoff)), None
+        while True:
+            if fallback is None and not self.side_clearance(cloud, self.cloth_margin()):
+                fallback = sp
+            problems = self.side_clearance(cloud)
+            if not problems:
+                break
             rejected.append(f"standoff {standoff:.2f} m: " + "; ".join(problems))
             standoff += self.STANDOFF_STEP
             if standoff > self.STANDOFF_MAX + 1e-9:
@@ -2181,7 +2214,11 @@ class FoldTask:
                 rejected.append(f"standoff {standoff:.2f} m: {far} out of reach")
                 break
             sp = self.side = nxt
-            problems = self.side_clearance(cloud)
+        if problems and fallback is not None:
+            sp = self.side = fallback
+            self.side_clearance(cloud, self.cloth_margin())  # its route, chosen at the margin
+            self._tight("reposition", problems)
+            problems = []
         self.ev("reposition_start", pose=sp["pose"], turn=sp["turn"], problems=problems,
                 standoff=float(sp.get("standoff", standoff)), rejected=rejected)
         if problems:
@@ -2201,9 +2238,9 @@ class FoldTask:
         if self.last_obs is not None and self.last_obs.any():
             cloud = np.vstack([cloud, G.mask_points(self.last_obs, *self.grid)])
         _, u, _, _, _ = G.shirt_axes(self.landmarks)
-        lim = self._side_limits()
+        lim = self._side_limits("side2")
         todo = [k for k, st in enumerate(self.steps) if st.get("stance") == "side2" and k not in self.skipped_steps]
-        sp, problems, rejected = None, ["no standoff tried"], []
+        sp, problems, rejected, fallback = None, ["no standoff tried"], [], None
         # Nearest standoff first; a farther one only while the steps this stance is for stay in
         # reach. Run 20261207-161739 stepped out to 0.63 m (every nearer standoff failed a clearance
         # check, which went unlogged) and then stood with the tip 0.98 m out: a 1.5 m drive for
@@ -2219,10 +2256,17 @@ class FoldTask:
                 problems = [f"standoff {standoff:.2f} m: {far} out of reach"]
                 rejected.append(problems[0])
                 break
+            if fallback is None and not self.side_clearance(cloud, self.cloth_margin()):
+                fallback = sp
             problems = self.side_clearance(cloud)
             if not problems:
                 break
             rejected.append(f"standoff {standoff:.2f} m: " + "; ".join(problems))
+        if problems and fallback is not None:  # clear of the cloth, just not by base_cloth_clearance
+            sp = self.side = fallback
+            self.side_clearance(cloud, self.cloth_margin())
+            self._tight("reposition to the side", problems)
+            standoff, problems = sp.get("standoff", standoff), []
         self.ev("reposition_start", pose=sp["pose"], turn=sp["turn"], problems=problems, second=True,
                 standoff=float(standoff), rejected=rejected)
         if problems:
@@ -3224,6 +3268,9 @@ class FoldNode(Node):
         # m: the least gap between the base's side (or its corner while turning) and the cloth. The
         # side stance kept 4 cm and the base drove onto the shirt after Reposition (run 20261202-111505).
         dp("base_cloth_clearance", 0.08)
+        # m: the least gap a drive may actually leave (0: not over the cloth). Below
+        # base_cloth_clearance a stance or route is still taken, with a tight_clearance warning.
+        dp("base_cloth_margin", 0.0)
         # traj:=smooth carry: lift pickup_lift straight up, peak at lay_height_ratio x half the travel
         # over the fold line, then a diagonal down onto the goal (low folds: the flap stays near the floor)
         dp("lay_height_ratio", 0.3)

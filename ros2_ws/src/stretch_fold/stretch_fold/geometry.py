@@ -321,21 +321,25 @@ def to_frame(xy, pose):
     return d @ np.array([[c, -s], [s, c]])
 
 
-def side_stance(cloud, u, standoff, max_far=None, min_standoff=None):
+def side_stance(cloud, u, standoff, max_far=None, min_standoff=None, reach_pts=None):
     """Where the base goes to fold from the shirt's -x side, arm toward the shirt.
 
     cloud: plan-frame points of the (partly folded) shirt; u: shirt's across-hem axis (+x).
     The base drives along v (perpendicular to u) at `standoff` from the nearest cloth.
     Returns dict: pose (x, y, yaw) of the side stance, turn (x, y): where it turns, on the
     current drive line y = 0, arm (unit vector toward the shirt), near/far (cloth distances
-    from the new drive line). max_far: farthest cloth the arm should reach; the standoff shrinks
-    (not below min_standoff) to bring the far edge within it."""
+    from the new drive line). max_far: how far out the arm reaches; the standoff shrinks (not below
+    min_standoff) to bring reach_pts (the grasp and place points of the folds done from there)
+    within it, or without them the cloth's far edge."""
     a = np.asarray(u, float) / np.linalg.norm(u)
     h = np.array([-a[1], a[0]])  # heading with the arm side (-y of the base) toward +a
     proj_a, proj_h = cloud @ a, cloud @ h
     near, far = float(proj_a.min()), float(proj_a.max())
-    if max_far is not None and far - near + standoff > max_far:
-        standoff = max(min_standoff if min_standoff is not None else 0.0, max_far - (far - near))
+    # Only what the arm must reach from here counts: the rest of the shirt may lie past it
+    # (run 20261207-164208: the whole shirt's far edge, 0.96 m, pulled the base in to its minimum).
+    need = far if reach_pts is None or not len(reach_pts) else float((np.asarray(reach_pts, float) @ a).max())
+    if max_far is not None and need - near + standoff > max_far:
+        standoff = max(min_standoff if min_standoff is not None else 0.0, max_far - (need - near))
     perp = near - standoff
     along = float(0.5 * (proj_h.min() + proj_h.max()))
     pose_xy = perp * a + along * h
@@ -346,7 +350,8 @@ def side_stance(cloud, u, standoff, max_far=None, min_standoff=None):
             "turn": (float(turn[0]), float(turn[1])), "arm": a, "near": standoff, "far": far - perp, "standoff": standoff}
 
 
-def bottom_stance(cloud, v, standoff, base_xy=(0.0, 0.0), turn_clear=0.42, max_far=None, min_standoff=None):
+def bottom_stance(cloud, v, standoff, base_xy=(0.0, 0.0), turn_clear=0.42, max_far=None, min_standoff=None,
+                  reach_pts=None):
     """Where the base goes to fold from beyond the hem (the end of the shirt away from the robot),
     arm toward the shirt, and the route there: the front stance's drive line runs along the
     collar, so the base drives along it past one end of the shirt, turns to drive down past the
@@ -361,8 +366,11 @@ def bottom_stance(cloud, v, standoff, base_xy=(0.0, 0.0), turn_clear=0.42, max_f
     h = np.array([-a[1], a[0]])  # heading with the arm side (-y of the base) toward +a
     proj_a, proj_h = cloud @ a, cloud @ h
     near, far = float(proj_a.min()), float(proj_a.max())
-    if max_far is not None and far - near + standoff > max_far:
-        standoff = max(min_standoff if min_standoff is not None else 0.0, max_far - (far - near))
+    # Only what the arm must reach from here counts: the rest of the shirt may lie past it
+    # (run 20261207-164208: the whole shirt's far edge, 0.96 m, pulled the base in to its minimum).
+    need = far if reach_pts is None or not len(reach_pts) else float((np.asarray(reach_pts, float) @ a).max())
+    if max_far is not None and need - near + standoff > max_far:
+        standoff = max(min_standoff if min_standoff is not None else 0.0, max_far - (need - near))
     perp = near - standoff
     pose_xy = perp * a + float(0.5 * (proj_h.min() + proj_h.max())) * h
     if abs(h[0]) < 0.5:

@@ -275,7 +275,7 @@ def test_side_stance_search_stops_before_its_steps_go_out_of_reach():
     for k in (4, 5):
         t.steps[k]["stance"] = "side2"
     t.skipped_steps, t.side2_done = set(), False
-    t.side_clearance = lambda cloud: ["cloth in the way"]
+    t.side_clearance = lambda cloud, clearance=None: ["cloth in the way"]
     assert t.reposition_side() is False
     assert not [c for c in io.calls if c[0] in ("to_x", "rotate", "by")]
 
@@ -417,7 +417,7 @@ def test_a_blocked_stance_steps_out_while_its_steps_stay_in_reach():
     t.skipped_steps = set()
     t.realigned_folds = len(t.folds_done)
     first = t.away_stance(t._cloud())["standoff"]
-    t.side_clearance = lambda cloud: [] if t.side["standoff"] >= first + 0.039 else ["cloth 0.07 m from the base's side"]
+    t.side_clearance = lambda cloud, clearance=None: [] if t.side["standoff"] >= first + 0.039 else ["cloth 0.07 m from the base's side"]
     assert t.reposition() is True
     assert t.side["standoff"] == pytest.approx(first + 0.04)
 
@@ -426,10 +426,43 @@ def test_a_blocked_stance_does_not_step_out_past_its_steps_reach():
     t, io = _task()
     t.skipped_steps = set()
     t.realigned_folds = len(t.folds_done)
-    t.side_clearance = lambda cloud: ["cloth in the way"]
+    t.side_clearance = lambda cloud, clearance=None: ["cloth in the way"]
     seen = []
     t.ev = lambda kind, **d: seen.append((kind, d))
     assert t.reposition() is False
     assert not [c for c in io.calls if c[0] in ("to_x", "rotate", "by")]
     d = [d for k, d in seen if k == "reposition_start"][-1]
     assert "out of reach" in d["rejected"][-1] and d["standoff"] < t.STANDOFF_MAX
+
+
+def test_a_stance_is_sized_by_the_folds_done_there_not_the_whole_shirt():
+    # Run 20261207-164208: the shirt's far edge (0.96 m out) pulled the hem stance in to its minimum
+    # standoff, though the hem folds done from there were much nearer.
+    pts, _ = shirt_pts()
+    u = np.array([1.0, 0.0])
+    near = pts[:, 0].min()
+    reach = np.array([[near + 0.05, pts[:, 1].mean()], [near + 0.20, pts[:, 1].mean()]])
+    whole = G.side_stance(pts, u, 0.30, max_far=0.60, min_standoff=0.21)
+    own = G.side_stance(pts, u, 0.30, max_far=0.60, min_standoff=0.21, reach_pts=reach)
+    assert whole["standoff"] == pytest.approx(0.21)  # the old rule: as close as the base allows
+    assert own["standoff"] == pytest.approx(0.30)  # the folds there are in reach at the standoff asked for
+
+
+def test_stance_points_are_the_steps_still_to_do_there():
+    t, io = _task()
+    ks = [k for k, st in enumerate(t.steps) if st.get("stance") == "side"]
+    t.skipped_steps = {ks[0]}
+    assert len(t.stance_points("side")) == 2 * (len(ks) - 1)
+
+
+def test_a_route_under_the_aimed_clearance_but_clear_of_the_cloth_still_drives():
+    t, io = _task()
+    t.skipped_steps = set()
+    t.realigned_folds = len(t.folds_done)
+    seen = []
+    t.ev = lambda kind, **d: seen.append(kind)
+    # 3 cm from the base's side wherever it stands: short of base_cloth_clearance, not on the cloth.
+    t.side_clearance = lambda cloud, clearance=None: [] if (clearance is not None and clearance <= 0.03) \
+        else ["cloth 0.03 m from the base's side"]
+    assert t.reposition() is True
+    assert "tight_clearance" in seen
