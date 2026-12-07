@@ -64,6 +64,9 @@ class Gantry:
     def set_pitch(self, pitch):
         self.log_.append(("pitch", pitch))
 
+    def set_roll(self, roll):
+        self.log_.append(("roll", roll))
+
     def hold_heading(self):
         self.log_.append(("heading",))
 
@@ -203,3 +206,10 @@ def test_a_descent_the_driver_aborts_still_reaches_the_grasp():
     io.fail = [(2, 0, 0, "", 6)]
     assert _pick_place(t) is True
     assert ("lower_to", 0.02) in io.log_
+
+
+def test_a_turned_grip_is_set_before_the_approach():
+    t, io = _task()
+    FT._pick_place_path(t, "6/6 last", "step", np.array([0.05, -0.40]), np.array([0.25, -0.40]),
+                        np.array([0.27, -0.40]), fold_node.PITCH_DOWN, 0.02, 0.04, 0.075, roll=1.5708)
+    assert io.log_[:2] == [("pitch", fold_node.PITCH_DOWN), ("roll", 1.5708)]

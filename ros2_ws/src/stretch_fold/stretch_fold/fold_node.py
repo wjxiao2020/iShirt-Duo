@@ -134,6 +134,7 @@ class StretchIO:
         self._js_wall = 0.0
         self._odom: Odometry | None = None
         self.pitch = PITCH_DOWN  # wrist pitch the gantry moves use (set_pitch)
+        self.roll = 0.0  # wrist roll the gantry moves keep (set_roll): turns the fingers about their own axis
         self.offs: dict[float, np.ndarray] = {}  # wrist pitch -> gantry offset (calibrate)
         self.lift_min: dict[float, float] = {}  # wrist pitch -> lowest lift found by touch_down
         self._img: Image | None = None
@@ -651,13 +652,23 @@ class StretchIO:
             self._raise_clear(self.clear_lift)  # and clear of the base, should the arm be pulled in
         self.turn_wrist(pitch)
 
+    def set_roll(self, roll):
+        """Turn the fingers about their own axis (wrist roll) for the gantry moves that follow, and
+        measure the gantry offset there (link_grasp_center sits close to the roll axis, but measure)."""
+        if abs(self.roll - roll) < 1e-3 and abs(self.joint("joint_wrist_roll") - roll) < 0.05:
+            return
+        self.send({"joint_wrist_roll": float(roll)}, duration=1.5)
+        self.roll = float(roll)
+        self.calibrate()
+        self.ev("wrist_roll", roll=self.roll, pitch=self.pitch, off=self.offs[self.pitch])
+
     TURN_DOWN_Z = 0.16  # m above the surface: lowest grasp-centre height for turning the wrist back down
 
     def turn_wrist(self, pitch):
         """Turn the wrist to `pitch` where it is and measure the gantry offset there. The caller
         keeps the gripper clear of the surface: from pointing down to -1.05 the grasp centre moves
         ~13 cm out and ~12 cm up, and back again the other way."""
-        self.send({"joint_wrist_pitch": pitch, "joint_wrist_yaw": 0.0, "joint_wrist_roll": 0.0}, duration=1.5)
+        self.send({"joint_wrist_pitch": pitch, "joint_wrist_yaw": 0.0, "joint_wrist_roll": self.roll}, duration=1.5)
         self.pitch = pitch
         self.calibrate()
         self.ev("wrist_pitch", pitch=pitch, off=self.offs[pitch])
@@ -698,7 +709,7 @@ class StretchIO:
             raise Unreachable(f"target {np.round(p, 3)} needs extension {ext:.3f} / lift {lift:.3f}"
                               f" at wrist pitch {self.pitch:.2f}")
         ext, lift = float(np.clip(ext, 0.0, self.ext_max)), float(np.clip(lift, lo, hi))
-        arm = {"wrist_extension": ext, "joint_wrist_pitch": self.pitch, "joint_wrist_yaw": 0.0, "joint_wrist_roll": 0.0}
+        arm = {"wrist_extension": ext, "joint_wrist_pitch": self.pitch, "joint_wrist_yaw": 0.0, "joint_wrist_roll": self.roll}
         dur = 1.0 + 2.0 * float(np.linalg.norm(p - self.grasp_point()))
         going_up = lift > self.joint("joint_lift") + 0.005
         if order == "together":
@@ -1134,14 +1145,14 @@ class StretchIO:
         self._raise_clear(self.clear_lift)
         self.send({"joint_wrist_pitch": PITCH_DOWN, "joint_wrist_yaw": 0.0, "joint_wrist_roll": 0.0,
                    "joint_head_pan": -1.57, "joint_head_tilt": -0.9}, duration=1.5)
-        self.pitch = PITCH_DOWN
+        self.pitch, self.roll = PITCH_DOWN, 0.0
         self.calibrate()
 
     def work_pose(self):
         self._raise_clear()
         self.send({"joint_lift": 0.98, "joint_wrist_pitch": PITCH_DOWN, "joint_wrist_yaw": 0.0, "joint_wrist_roll": 0.0,
                    "joint_head_pan": -1.57, "joint_head_tilt": -0.9}, duration=1.5)
-        self.pitch = PITCH_DOWN
+        self.pitch, self.roll = PITCH_DOWN, 0.0
         self.calibrate()
 
 
@@ -1215,6 +1226,7 @@ class FoldTask:
         self.refind_on = p("refind")
         self._refound = {}  # step index -> observation it was last re-found on
         self.skip_unreachable = p("skip_unreachable")
+        self.last_grip_roll = p("last_grip_roll")
         self.skipped_steps = set()  # step indices CheckReach skipped (skip_unreachable)
         self.obs_folds = 0  # len(folds_done) when last_obs was taken
         self.realigned_folds = 0  # len(folds_done) when the model was last lined up with a look (realign)
@@ -1822,6 +1834,10 @@ class FoldTask:
                 if side2:
                     self.log.info(f"stances: out of reach beyond the hem, from the shirt's side: {'; '.join(side2)}")
                     self.ev("stances_side2", steps=side2)
+        if self.steps and getattr(self, "last_grip_roll", 0.0):
+            # The last fold grips with the fingers turned (operator, 2026-12-07: "rotate the gripper
+            # 90 degrees so it grips the other way").
+            self.steps[-1]["grip_roll"] = float(self.last_grip_roll)
         self.ev("plan", steps=[{"label": s["label"], "grasp": s["grasp"], "fold": s["fold"],
                                 "stance": s.get("stance", "front")} for s in self.steps],
                 folds=[[a, b, f] for a, b, f in self.folds])
@@ -2721,11 +2737,12 @@ class FoldTask:
                 return xy
         return None
 
-    def pick_place(self, grasp_xy, target_xy, label, kind="step", low=False, measured=False):
+    def pick_place(self, grasp_xy, target_xy, label, kind="step", low=False, measured=False, roll=0.0):
         """low=True grasps at single-layer height whatever the fold model predicts (used on the
         retry after an empty grasp: a pinch closed above the cloth is the usual cause).
         measured=True: the grasp was set from the gripper camera's view of the edge (edge_correct),
-        so grasp_offset_x (a head-camera correction) is not added."""
+        so grasp_offset_x (a head-camera correction) is not added. roll: wrist roll for the whole
+        pick-place (the fingers turned about their axis; 0 = as calibrated)."""
         cell = self.grid[2] ** 2
         cloud = self._cloud()
         grasp_xy, target_xy = np.asarray(grasp_xy, float), np.asarray(target_xy, float)
@@ -2787,8 +2804,10 @@ class FoldTask:
             io.move_to(p, **kw)
 
         if self.traj == "path" and pitch == place_pitch and self.grasp_check == "none":
-            return self._pick_place_path(label, kind, grasp_xy, target_xy, goal, pitch, z_grasp, place_z, hover)
+            return self._pick_place_path(label, kind, grasp_xy, target_xy, goal, pitch, z_grasp, place_z, hover, roll=roll)
         io.set_pitch(pitch)
+        if hasattr(io, "set_roll"):
+            io.set_roll(roll)  # every step sets it: a turned grip never carries into the next
         io.hold_heading()
         io.move_to(np.r_[grasp_xy, hover], tol=0.003)
         self.vision_reference(label, z_grasp)
@@ -2888,7 +2907,7 @@ class FoldTask:
         contact or an unreachable point is not."""
         return isinstance(e, MotionError) and not isinstance(e, (Contact, Unreachable)) and "path goal ended" in str(e)
 
-    def _pick_place_path(self, label, kind, grasp_xy, target_xy, goal, pitch, z_grasp, place_z, hover):
+    def _pick_place_path(self, label, kind, grasp_xy, target_xy, goal, pitch, z_grasp, place_z, hover, roll=0.0):
         """traj:=path. The same pick-place as traj:=smooth (approach at hover, guarded descent, the
         G-fold rise over the fold line and the diagonal down onto the goal), sent as three
         multi-point goals (StretchIO.follow) instead of ~20 single-joint goals each followed by
@@ -2901,6 +2920,8 @@ class FoldTask:
         stop-and-look pick_place."""
         io = self.io
         io.set_pitch(pitch)
+        if hasattr(io, "set_roll"):
+            io.set_roll(roll)  # every step sets it: a turned grip never carries into the next
         io.hold_heading()
         hp = np.r_[grasp_xy, hover]
         gp = io.grasp_point()
@@ -3267,7 +3288,7 @@ class FoldTask:
                 low=post_lift_miss, edge_measured=measured)
         if post_lift_miss:
             self.log.warn(f"{st['label']}: retrying at single-layer height")
-        self.pick_place(grasp, tgt, st["label"], low=post_lift_miss, measured=measured)
+        self.pick_place(grasp, tgt, st["label"], low=post_lift_miss, measured=measured, roll=st.get("grip_roll", 0.0))
         f = st["fold"]
         if all(s["fold"] != f for s in self.steps[k + 1:]) and f not in self.folds_done:
             self.folds_done.append(f)
@@ -3572,6 +3593,7 @@ class FoldNode(Node):
         # Shirt laid past the arm's reach from where the robot parked: drive toward it, just enough.
         dp("approach", True)
         dp("shirt_min_iou", 0.6)  # reject landmark sets whose template fit is worse
+        dp("last_grip_roll", 1.5708)  # rad: wrist roll for the plan's last fold (the fingers grip the other way); 0 = off
         dp("skip_unreachable", False)  # drop planned steps outside the arm's reach instead of failing
         dp("towel_size", 0.0)  # m, side of a square towel; > 0: reject detections whose sides are off by > tol
         dp("towel_size_tol", 0.35)
