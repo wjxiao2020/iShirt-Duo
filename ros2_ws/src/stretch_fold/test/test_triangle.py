@@ -128,14 +128,20 @@ fold_node = pytest.importorskip("stretch_fold.fold_node")
 class Base:
     """Fake base in the plan frame: move_base_to_x / rotate_base / move_base_by as the real ones."""
 
-    def __init__(self):
+    def __init__(self, slip=0.0, gyro=None):
         self.x = self.y = self.yaw = 0.0
+        self.oyaw = 0.0  # odometry's heading: counts the commanded turn, slip included
+        self.slip, self.gyro = slip, gyro  # gyro: None (no IMU) or the gyro's scale (1.0 = rad)
+        self.imu_sign, self.imu_on = None, gyro is not None
         self.calls, self.anchored = [], None
 
     def base_xy_yaw(self):
         if self.anchored is None:
-            return np.array([self.x, self.y, self.yaw])
-        return np.r_[G.to_frame(np.array([[self.x, self.y]]), self.anchored)[0], self.yaw - self.anchored[2]]
+            return np.array([self.x, self.y, self.oyaw])
+        return np.r_[G.to_frame(np.array([[self.x, self.y]]), self.anchored)[0], self.oyaw - self.anchored[2]]
+
+    def imu_yaw(self):
+        return None if not self.imu_on else self.gyro * self.yaw
 
     def move_base_to_x(self, x):
         self.calls.append(("to_x", x))
@@ -143,7 +149,8 @@ class Base:
 
     def rotate_base(self, a):
         self.calls.append(("rotate", a))
-        self.yaw += a
+        self.yaw += a * (1.0 - self.slip)
+        self.oyaw += a
 
     def move_base_by(self, d, hold=True):
         self.calls.append(("by", d, hold))
@@ -151,11 +158,11 @@ class Base:
         self.y += d * np.sin(self.yaw)
 
     def reanchor(self):
-        self.anchored = (self.x, self.y, self.yaw)
+        self.anchored = (self.x, self.y, self.oyaw)
 
 
-def _task():
-    io = Base()
+def _task(slip=0.0, gyro=None):
+    io = Base(slip, gyro)
     io.raised = []
     io._raise_clear = lambda z=0.98: io.raised.append(z)
     io.send = lambda joints, **kw: io.calls.append(("send", tuple(joints)))
@@ -226,6 +233,53 @@ def test_reposition_on_the_floor_lifts_only_to_clear_lift_not_the_top():
     assert io.raised[0] == pytest.approx(0.98)
 
 
+def test_turns_close_on_the_gyro_when_the_wheels_slip():
+    # Run 20261207-161739: odometry had the turns to 0.2 deg, the next look found the shirt 8 deg off.
+    t, io = _task(slip=0.05, gyro=1.0)
+    t.heading_reset()
+    t.turn_to(np.pi / 2)
+    assert io.imu_sign == 1.0
+    assert io.yaw == pytest.approx(np.pi / 2, abs=0.01)  # the real heading, not odometry's
+    t, io = _task(slip=0.05, gyro=None)  # no IMU: odometry, as before (4.5 deg short for real)
+    t.heading_reset()
+    t.turn_to(np.pi / 2)
+    assert io.oyaw == pytest.approx(np.pi / 2, abs=0.01) and io.yaw < np.pi / 2 - 0.07
+
+
+def test_a_gyro_that_disagrees_with_odometry_is_switched_off():
+    t, io = _task(slip=0.0, gyro=180 / np.pi)  # degrees, not radians
+    t.heading_reset()
+    t.turn_to(np.pi / 2)
+    assert io.imu_on is False and io.yaw == pytest.approx(np.pi / 2, abs=0.01)
+
+
+def test_reposition_hands_the_model_over_at_the_real_heading():
+    t, io = _task(slip=0.05, gyro=1.0)
+    assert t.reposition() is True
+    assert io.yaw == pytest.approx(t.side["pose"][2], abs=0.01)
+
+
+def test_a_stance_too_far_out_for_its_steps_is_flagged():
+    t, io = _task()
+    ks = [k for k, st in enumerate(t.steps) if st.get("stance") == "side"]
+    pose = t.side["pose"]
+    assert t.stance_out_of_reach(pose, ks) == ""
+    far = t.stance_out_of_reach((pose[0] - 0.8, pose[1], pose[2]), ks)  # 0.8 m farther from the shirt
+    assert far  # labels of the steps the arm no longer reaches
+
+
+def test_side_stance_search_stops_before_its_steps_go_out_of_reach():
+    # Run 20261207-161739: every near standoff failed a clearance check; the search stood 0.63 m
+    # off and the tip was 0.98 m out. Now it stops (no drive) once the steps leave the arm's span.
+    t, io = _task()
+    for k in (4, 5):
+        t.steps[k]["stance"] = "side2"
+    t.skipped_steps, t.side2_done = set(), False
+    t.side_clearance = lambda cloud: ["cloth in the way"]
+    assert t.reposition_side() is False
+    assert not [c for c in io.calls if c[0] in ("to_x", "rotate", "by")]
+
+
 def test_reposition_keeps_clear_of_a_sleeve_that_did_not_fold():
     t, io = _task()
     model_x = t.side["pose"][0]
@@ -260,7 +314,7 @@ def test_second_sleeve_grasp_follows_the_shirt_after_the_first_fold():
     t.observe = lambda purpose: G.raster(t._cloud() + shift, GX, GY, RES)
     seen = []
     t.step_pitches = lambda g, tgt: (fold_node.PITCH_DOWN, fold_node.PITCH_DOWN)
-    t.pick_place = lambda grasp, tgt, label, low=False: seen.append(np.asarray(grasp))
+    t.pick_place = lambda grasp, tgt, label, low=False, measured=False: seen.append(np.asarray(grasp))
     assert t.do_step(1) is True
     assert seen[0] == pytest.approx(planned + shift, abs=0.025)  # corner grasps go EDGE_INSET (2 cm) inside
     assert t.realigned_folds == 1

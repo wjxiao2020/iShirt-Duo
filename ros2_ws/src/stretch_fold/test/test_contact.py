@@ -403,6 +403,18 @@ def test_table_look_keeps_the_work_pose():
     assert io.lifts[0] == 0.98 and io.lifts[-1] == 0.98
 
 
+def test_raise_to_the_top_goes_in_chunks_under_the_driver_timeout():
+    # Run 20261207-161613: one 0.98 goal from low down passed the driver's 10 s goal timeout.
+    io = _look_io(0.10)
+    io._raise_clear(0.98)
+    steps = np.diff([0.10] + io.lifts)
+    assert io.lifts[-1] == 0.98 and len(io.lifts) == 3
+    assert max(steps) <= fold_node.StretchIO.LIFT_CHUNK + 1e-9
+    io = _look_io(0.80)  # a short raise is still one goal
+    io._raise_clear(0.98)
+    assert io.lifts == [0.98]
+
+
 def test_look_pulls_the_arm_in_before_turning_the_wrist():
     # Run 144617: retract and wrist turn in one goal stalled the wrist against the robot.
     io = _look_io(0.23)

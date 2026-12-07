@@ -93,7 +93,11 @@ ARGS = {
     "grasp_held_margin": "0.005",
     "grasp_check_lift": "0.10",  # 5 cm left the fingertips too close to the floor for the camera
     "grasp_vision": "none",  # require: the gripper camera decides (with grasp_check:=gripper_pos)
-    "gripper_camera": "true",  # start the D405 here (unless grasp_vision:=none); false if you run it yourself
+    # At hover over each grasp the gripper camera finds the cloth's real edge: "correct" moves the
+    # grasp to edge_inset in from it (the head camera's edge is good to ~2 cm) | "log" | "none"
+    "edge_check": "correct",
+    "edge_inset": "0.008",
+    "gripper_camera": "true",  # start the D405 here (when grasp_vision or edge_check uses it); false if you run it yourself
     # Low surfaces (the floor): step the retracted arm down until it stops and never command the lift
     # below that. A bin at the foot of the mast or thick carpet stops it above where the URDF puts the
     # floor, and going lower trips "joint_lift contact detected". auto | always | never
@@ -141,6 +145,7 @@ def _setup(context):
         "grasp_held_margin": float(lc("grasp_held_margin")), "out_dir": str(out), "record": True,
         "pinch_calibration": lc("pinch_calibration") == "true", "grasp_check_lift": float(lc("grasp_check_lift")),
         "grasp_vision": lc("grasp_vision"),
+        "edge_check": lc("edge_check"), "edge_inset": float(lc("edge_inset")),
         "touch_down": lc("touch_down"), "reach_pitch": float(lc("reach_pitch")),
         "meta_shirt": lc("shirt"), "meta_surface": lc("surface"), "meta_operator": lc("operator"),
         "meta_notes": lc("notes"),
@@ -161,7 +166,7 @@ def _setup(context):
             actions.append(Node(package="stretch_fold", executable="viewer", name="fold_viewer", output="log"))
         else:
             print("[stretch_fold] viewer:=true but no DISPLAY; view /stretch_fold/view with rqt_image_view instead")
-    if lc("gripper_camera") == "true" and lc("grasp_vision") != "none":
+    if lc("gripper_camera") == "true" and (lc("grasp_vision") != "none" or lc("edge_check") != "none"):
         actions.append(_gripper_camera())
     if lc("record_bag") == "true":
         actions.insert(0, bag_process(out, camera=lc("record_camera") == "true"))

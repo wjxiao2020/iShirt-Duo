@@ -224,7 +224,7 @@ def plan_triangle(L, inset=0.015, overshoot=0.03):
         grasp = end + min(inset, 0.5 * n) * d / max(n, 1e-9)
         folds.append((arm, sh, end))
         steps.append({"label": f"{i + 1}/6 {'Left' if i == 0 else 'Right'} sleeve over", "grasp": grasp,
-                      "fold": i, "stance": "front"})
+                      "anchor": end, "fold": i, "stance": "front"})
     h = 0.5 * W  # 45 degrees: the corners meet half the hem width above the hem
     f = 0.5 * (H + overshoot)  # the tip (at the hem centre) lands at 2 f = H + overshoot
     mid = 0.5 * (f + H)  # half way up what is left after step 5
@@ -234,16 +234,18 @@ def plan_triangle(L, inset=0.015, overshoot=0.03):
         (at(-1, f), at(1, f), at(0, 0)),
         (at(0, 0), at(0, 1), at(-0.5 * W, mid)),
     ]
+    # (label, grasp, fold, anchor: the edge / corner point picked up; the gripper camera moves the
+    # grasp to edge_inset from the real edge nearest it, FoldTask.edge_correct)
     side = [
-        ("3/6 Left hem corner to the centre", at(-0.5 * W + inset, inset), 2),
-        ("4/6 Right hem corner to the centre", at(0.5 * W - inset, inset), 3),
-        ("5/6 Hem tip up past the collar", at(0, inset), 4),
-        ("6/6 Left edge over onto the right edge", at(-0.5 * W + inset, mid), 5),
+        ("3/6 Left hem corner to the centre", at(-0.5 * W + inset, inset), 2, at(-0.5 * W, 0)),
+        ("4/6 Right hem corner to the centre", at(0.5 * W - inset, inset), 3, at(0.5 * W, 0)),
+        ("5/6 Hem tip up past the collar", at(0, inset), 4, at(0, 0)),
+        ("6/6 Left edge over onto the right edge", at(-0.5 * W + inset, mid), 5, at(-0.5 * W, mid)),
     ]
     # Steps 3-4 make the triangle every later fold is laid on: without one of them the rest folds a
     # half-made shape, so they are never skipped (skip_unreachable), the fold stops instead.
-    steps += [{"label": lab, "grasp": g, "fold": f_, "stance": "side", **({"required": True} if f_ in (2, 3) else {})}
-              for lab, g, f_ in side]
+    steps += [{"label": lab, "grasp": g, "anchor": a, "fold": f_, "stance": "side",
+               **({"required": True} if f_ in (2, 3) else {})} for lab, g, f_, a in side]
     return steps, folds
 
 
@@ -298,15 +300,15 @@ def plan_rectangle(L, inset=0.03):
         f = min(1.0, (q - s_sh[0]) / (s_arm[0] - s_sh[0]))
         top_q = s_sh[1] + f * (s_arm[1] - s_sh[1])
     steps = [
-        {"label": "1/5 Right sleeve in", "grasp": cuff_grasp(end_r, arm_r), "fold": 0, "stance": "front"},
-        {"label": "2/5 Left sleeve in", "grasp": cuff_grasp(end_l, arm_l), "fold": 1, "stance": "front"},
+        {"label": "1/5 Right sleeve in", "grasp": cuff_grasp(end_r, arm_r), "anchor": end_r, "fold": 0, "stance": "front"},
+        {"label": "2/5 Left sleeve in", "grasp": cuff_grasp(end_l, arm_l), "anchor": end_l, "fold": 1, "stance": "front"},
         # Steps 3-4 fold the half every later fold is laid on: never skipped (see plan_triangle).
-        {"label": "3/5 Left shoulder onto the right shoulder", "grasp": sh_l + inset * u - inset * v,
+        {"label": "3/5 Left shoulder onto the right shoulder", "grasp": sh_l + inset * u - inset * v, "anchor": sh_l,
          "fold": 2, "stance": "side", "required": True},
         {"label": "4/5 Left hem corner onto the right hem corner", "grasp": at(-0.5 * W + inset, inset),
-         "fold": 2, "stance": "side", "required": True},
+         "anchor": at(-0.5 * W, 0), "fold": 2, "stance": "side", "required": True},
         {"label": "5/5 Collar down to the hem", "grasp": at(q, max(0.5 * H + inset, top_q - 2 * inset)),
-         "fold": 3, "stance": "side"},
+         "anchor": at(q, top_q), "fold": 3, "stance": "side"},
     ]
     return steps, folds
 

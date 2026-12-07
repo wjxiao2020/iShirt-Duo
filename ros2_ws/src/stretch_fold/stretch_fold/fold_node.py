@@ -53,13 +53,14 @@ from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from rclpy.time import Time
 from nav_msgs.msg import Odometry
-from sensor_msgs.msg import CameraInfo, Image, JointState
+from sensor_msgs.msg import CameraInfo, Image, Imu, JointState
 from std_msgs.msg import String
 from std_srvs.srv import Trigger
 from tf2_ros import Buffer, TransformListener
 from trajectory_msgs.msg import JointTrajectoryPoint
 
 from stretch_fold import geometry as G
+from stretch_fold import edge_check as EC
 from stretch_fold import grasp_vision as GV
 from stretch_fold import robot_model as RM
 from stretch_fold import view as V
@@ -144,6 +145,12 @@ class StretchIO:
         self.ev = lambda kind, **d: None  # set by FoldTask to its run log
         node.create_subscription(JointState, p("joint_states_topic").value, self._on_js, 10, callback_group=cbg)
         node.create_subscription(Odometry, p("odom_topic").value, self._on_odom, 10, callback_group=cbg)
+        # Base gyro (stretch_driver's /imu_mobile_base): the heading for Reposition's turns (imu_yaw).
+        self._imu_yaw, self._imu_t, self._imu_wall, self._gyro_bias = 0.0, None, 0.0, 0.0
+        self.imu_sign = None  # +1 / -1 once a turn has matched odometry (FoldTask.check_imu_turn); None: unconfirmed
+        self.imu_on = p("turn_heading").value == "imu"
+        if self.imu_on:
+            node.create_subscription(Imu, p("imu_topic").value, self._on_imu, qos_profile_sensor_data, callback_group=cbg)
         node.create_subscription(Image, p("image_topic").value, self._on_img, qos_profile_sensor_data, callback_group=cbg)
         node.create_subscription(CameraInfo, p("camera_info_topic").value, self._on_info, qos_profile_sensor_data, callback_group=cbg)
         if p("table_source").value == "measure":
@@ -155,11 +162,22 @@ class StretchIO:
                                      callback_group=cbg)
         self._gdepth: Image | None = None  # gripper camera (D405) depth, for the grasp check
         self._gdepth_info: CameraInfo | None = None
-        if p("grasp_vision").value != "none":
+        self._gimg: Image | None = None  # gripper camera colour, for the edge check (FoldTask.edge_correct)
+        self._ginfo: CameraInfo | None = None
+        if p("grasp_vision").value != "none" or p("edge_check").value != "none":
             node.create_subscription(Image, p("gripper_depth_topic").value, lambda m: setattr(self, "_gdepth", m),
                                      qos_profile_sensor_data, callback_group=cbg)
             node.create_subscription(CameraInfo, p("gripper_depth_info_topic").value,
                                      lambda m: setattr(self, "_gdepth_info", m), qos_profile_sensor_data, callback_group=cbg)
+        if p("edge_check").value != "none":
+            # The D405's colour comes off its depth module, so realsense-ros may publish it rectified
+            # (image_rect_raw) or as image_raw: listen to both, use whichever arrives.
+            ct = p("gripper_color_topic").value
+            for topic in dict.fromkeys([ct, ct.replace("image_rect_raw", "image_raw"), ct.replace("image_raw", "image_rect_raw")]):
+                node.create_subscription(Image, topic, lambda m: setattr(self, "_gimg", m),
+                                         qos_profile_sensor_data, callback_group=cbg)
+            node.create_subscription(CameraInfo, p("gripper_color_info_topic").value,
+                                     lambda m: setattr(self, "_ginfo", m), qos_profile_sensor_data, callback_group=cbg)
         # The robot's URDF (latched by robot_state_publisher): base and gripper collision shapes
         # for measure_base_clear_lift.
         self._urdf: str | None = None
@@ -171,6 +189,27 @@ class StretchIO:
 
     def _on_odom(self, m):
         self._odom = m
+
+    GYRO_STILL = 0.01  # rad/s: odometry turning slower than this counts as still (gyro bias update)
+
+    def _on_imu(self, m):
+        """Integrate the base gyro's yaw rate. While odometry says the base is not turning, the
+        reading is bias: track it (slowly) and take it off, so a minute's move does not drift."""
+        t = Time.from_msg(m.header.stamp).nanoseconds * 1e-9 or time.time()
+        gz = float(m.angular_velocity.z)
+        od = self._odom
+        if od is not None and abs(od.twist.twist.angular.z) < self.GYRO_STILL and abs(gz - self._gyro_bias) < 0.05:
+            self._gyro_bias += 0.02 * (gz - self._gyro_bias)
+        if self._imu_t is not None and 0.0 < t - self._imu_t < 0.2:
+            self._imu_yaw += (gz - self._gyro_bias) * (t - self._imu_t)
+        self._imu_t, self._imu_wall = t, time.time()
+
+    def imu_yaw(self):
+        """Integrated base gyro yaw (rad, unbounded), or None: IMU off, silent for 0.5 s, or
+        found not to match the turns (FoldTask.check_imu_turn turns imu_on off)."""
+        if not self.imu_on or self._imu_t is None or time.time() - self._imu_wall > 0.5:
+            return None
+        return self._imu_yaw
 
     def _on_img(self, m):
         self._img = m
@@ -826,11 +865,17 @@ class StretchIO:
         self.work_pose()
         return out
 
+    LIFT_CHUNK = 0.3  # m per raise goal: the driver aborts a goal after 10 s (default_goal_timeout)
+
     def _raise_clear(self, z=0.98):
         """Lift first, alone: rotating the wrist with the lift low swings the gripper into the
-        table (it jams the arm and shoves the base)."""
-        if self.joint("joint_lift") < z - 0.01:
-            self.send({"joint_lift": z})
+        table (it jams the arm and shoves the base). Goes up in LIFT_CHUNK goals: one goal to the
+        top took 6.2 s from 0.35 (run 20261207-161031) and ran past the driver's 10 s limit from
+        lower down (run 20261207-161613, failed in CalibrateReach)."""
+        q = self.joint("joint_lift")
+        while q < z - 0.01:
+            q = min(z, q + self.LIFT_CHUNK)
+            self.send({"joint_lift": q})
 
     look_lift = 0.80  # lift height during head looks (FoldTask lowers it for front looks at the floor)
     look_yaw = None  # gripper yaw during head looks; None = by side (below)
@@ -885,6 +930,22 @@ class StretchIO:
         """Gripper camera (D405) depth in metres, its K, and the camera pose in the plan frame."""
         return self._fresh_depth(lambda: (self._gdepth, self._gdepth_info), timeout, fresh,
                                  "no fresh gripper camera depth (ros2 launch stretch_core d405_basic.launch.py)")
+
+    def capture_gripper_rgb(self, timeout=1.5, fresh=2):
+        """Gripper camera (D405) colour frame taken at rest (rgb8), its K, and its pose in the plan frame."""
+        t_still = self.node.get_clock().now() + Duration(seconds=0.2)
+        t0, seen, last = time.time(), 0, None
+        while time.time() - t0 < timeout:
+            img, info = self._gimg, self._ginfo
+            if img is not None and info is not None and img is not last and Time.from_msg(img.header.stamp) > t_still:
+                last, seen = img, seen + 1
+                if seen >= fresh:
+                    rgb = self.bridge.imgmsg_to_cv2(img, desired_encoding="rgb8")
+                    K = np.array(info.k, float).reshape(3, 3)
+                    R, t = self.lookup(self.plan_frame, img.header.frame_id, Time.from_msg(img.header.stamp))
+                    return rgb, K, R, t
+            time.sleep(0.02)
+        raise MotionError("no fresh gripper camera colour frame (gripper_color_topic)")
 
     def _fresh_depth(self, get, timeout, fresh, err):
         t_still = self.node.get_clock().now() + Duration(seconds=0.3)
@@ -1065,6 +1126,9 @@ class FoldTask:
         self.base_clearance = p("base_clearance")
         self.grasp_inset = p("grasp_inset")
         self.grasp_offset_x = p("grasp_offset_x")
+        self.edge_check, self.edge_inset, self.edge_max_move = p("edge_check"), p("edge_inset"), p("edge_max_move")
+        if self.edge_check not in ("correct", "log", "none"):
+            raise ValueError(f"edge_check:={self.edge_check!r}: use correct, log or none")
         self.hover_floor = p("hover_floor")
         self.view = V.ViewState()
         self.view_snap = None  # name of the next view snapshot to save (set on behaviour-tree step ends)
@@ -1733,6 +1797,23 @@ class FoldTask:
                            "arm reaches " + ", ".join(f"{lo:.2f}-{hi:.2f}" for lo, hi in spans))
         return ok
 
+    def stance_out_of_reach(self, pose, ks):
+        """Labels (comma-joined, '' if none) of the steps ks whose grasp or place point is out of the
+        arm's span from a base at pose (plan frame), by the same test as reach_planned."""
+        spans = [(-self.io.offs[pt][1], self.io.ext_max - self.io.offs[pt][1]) for pt in self.pitches if pt in self.io.offs]
+        if not spans:
+            return ""
+        out = []
+        for k in ks:
+            st = self.steps[k]
+            tgt = G.target_for(st["grasp"], self.folds[st["fold"]])
+            d = -G.to_frame(np.array([st["grasp"], tgt]), pose)[:, 1]  # distance out on the arm side
+            ok = any(all(lo + 0.01 <= x <= hi - 0.01 for x in d) for lo, hi in spans) or \
+                all(any(lo + 0.01 <= x <= hi - 0.01 for lo, hi in spans) for x in d)
+            if not ok:
+                out.append(st["label"])
+        return ", ".join(out)
+
     def later_side_step(self, k):
         """A side-stance step while the robot is still at the front stance (reach not known yet)."""
         if self.steps[k].get("stance") == "side2":
@@ -2007,19 +2088,32 @@ class FoldTask:
             cloud = np.vstack([cloud, G.mask_points(self.last_obs, *self.grid)])
         _, u, _, _, _ = G.shirt_axes(self.landmarks)
         lim = self._side_limits()
-        sp, problems = None, ["no standoff tried"]
+        todo = [k for k, st in enumerate(self.steps) if st.get("stance") == "side2" and k not in self.skipped_steps]
+        sp, problems, rejected = None, ["no standoff tried"], []
+        # Nearest standoff first; a farther one only while the steps this stance is for stay in
+        # reach. Run 20261207-161739 stepped out to 0.63 m (every nearer standoff failed a clearance
+        # check, which went unlogged) and then stood with the tip 0.98 m out: a 1.5 m drive for
+        # steps the arm could never reach.
         for standoff in np.arange(self.side_standoff_min(), (lim["max_far"] or 0.8) - 0.1, 0.02):
             try:
                 sp = self.side = G.side_stance(cloud, u, float(standoff))
             except ValueError as e:
                 self.log.error(f"reposition to the side: {e}")
                 return False
+            far = self.stance_out_of_reach(sp["pose"], todo)
+            if far:
+                problems = [f"standoff {standoff:.2f} m: {far} out of reach"]
+                rejected.append(problems[0])
+                break
             problems = self.side_clearance(cloud)
             if not problems:
                 break
-        self.ev("reposition_start", pose=sp["pose"], turn=sp["turn"], problems=problems, second=True)
+            rejected.append(f"standoff {standoff:.2f} m: " + "; ".join(problems))
+        self.ev("reposition_start", pose=sp["pose"], turn=sp["turn"], problems=problems, second=True,
+                standoff=float(standoff), rejected=rejected)
         if problems:
-            self.log.error("reposition: not enough room to move from the hem to the shirt's side: " + "; ".join(problems))
+            self.log.error("reposition: no stance at the shirt's side both clears the cloth and reaches "
+                           f"{', '.join(self.steps[k]['label'] for k in todo)}: " + " | ".join(rejected[-4:]))
             return False
         sp["long"] = True
         ok = self._move_to_stance(sp)
@@ -2034,11 +2128,13 @@ class FoldTask:
         frame, or None to keep the plan (shirt not on the arm side, nothing seen)."""
         io = self.io
         b = io.base_xy_yaw()
+        b[2] = self.true_heading()
         arm = np.array([math.sin(b[2]), -math.cos(b[2])])  # the base's -y (arm side), plan frame
         if (self._cloud().mean(0) - np.asarray(b[:2])) @ arm <= 0:
             return None
         sp.setdefault("reanchors", []).append([float(v) for v in b])
         io.reanchor()
+        self.heading_reset()
         self.transform_model(lambda xy: G.to_frame(xy, b))
         obs = self.observe(purpose="reposition_check")
         if obs is None or not obs.any():
@@ -2065,10 +2161,69 @@ class FoldTask:
         along = 0.5 * (float(cloud[:, 1].min()) + float(cloud[:, 1].max()))  # level with the shirt's middle
         return np.array([io.base_xy_yaw()[0], along]), yaw - b[2]
 
+    def heading_reset(self):
+        """Start tracking the base heading from here (the start of a move, or a re-anchor)."""
+        self._hd0 = (float(self.io.base_xy_yaw()[2]), self.io.imu_yaw())
+
+    def true_heading(self):
+        """Base heading in the plan frame for Reposition's turns: odometry's at heading_reset plus
+        the gyro's turn since. Odometry alone without a usable IMU. Run 20261207-161739: after a
+        move with two 90 degree turns odometry put the base on its planned pose to 0.2 degrees, but
+        the next look found the shirt turned 8 degrees and 16 cm off (the wheels slip turning on
+        carpet; odometry counts the slip as turning)."""
+        o0, i0 = getattr(self, "_hd0", (0.0, None))
+        i1 = self.io.imu_yaw()
+        if i0 is None or i1 is None or self.io.imu_sign is None:  # no gyro, or not yet matched to a turn
+            return float(self.io.base_xy_yaw()[2])
+        return o0 + (self.io.imu_sign or 1.0) * (i1 - i0)
+
+    IMU_RATIO = (0.8, 1.25)  # gyro turn / odometry turn accepted as the same turn (slip is a few %)
+
+    def check_imu_turn(self, o0, i0):
+        """After a turn: does the gyro agree with odometry (sign, rough size)? The first big turn
+        settles the gyro's sign; a turn that does not match (wrong units, no gyro) switches the
+        IMU off for the run, back to odometry."""
+        io = self.io
+        i1 = io.imu_yaw()
+        if i0 is None or i1 is None:
+            return
+        do = (io.base_xy_yaw()[2] - o0 + math.pi) % (2 * math.pi) - math.pi
+        di = i1 - i0
+        if abs(do) < 0.2:
+            return
+        r = di / do
+        lo, hi = self.IMU_RATIO
+        sign = 1.0 if lo <= r <= hi else -1.0 if lo <= -r <= hi else None
+        self.ev("imu_turn", odom=do, imu=di, ratio=r, sign=sign)
+        if sign is None or (io.imu_sign is not None and sign != io.imu_sign):
+            self.log.warn(f"base gyro turned {math.degrees(di):+.0f} deg where odometry turned {math.degrees(do):+.0f}: "
+                          "turning on odometry from here")
+            io.imu_on = False
+            return
+        if io.imu_sign is None:
+            io.imu_sign = sign
+            self.log.info(f"base gyro matches odometry (ratio {r:+.2f}): turns close on the gyro")
+
+    def turn_to(self, yaw):
+        """Turn the base to heading yaw (plan frame) on true_heading, to 0.6 degrees."""
+        io = self.io
+        for _ in range(3):
+            err = (yaw - self.true_heading() + math.pi) % (2 * math.pi) - math.pi
+            if abs(err) < 0.01:
+                break
+            o0, i0 = float(io.base_xy_yaw()[2]), io.imu_yaw()
+            io.rotate_base(err)
+            if io.imu_sign is None:
+                # The first big turn decides whether the gyro is usable; once it is, true_heading
+                # measures this turn on it too (heading_reset kept the gyro reading from before it),
+                # and the next pass corrects what odometry missed.
+                self.check_imu_turn(o0, i0)
+
     def _move_to_stance(self, sp):
         """Drive sp's route (turn points, then the stance pose), re-anchor there, look and line the
-        fold model up with the cloth."""
+        fold model up with the cloth. Turns close on the base gyro (true_heading)."""
         io = self.io
+        self.heading_reset()
         route = sp.get("route", [sp["turn"]])
         headings = sp.get("headings", [sp["pose"][2]])
         self.log.info(f"reposition ({sp.get('kind', 'side')}): to ({sp['pose'][0]:+.2f}, {sp['pose'][1]:+.2f}) heading "
@@ -2083,11 +2238,7 @@ class FoldTask:
         headings = list(headings)
         for i in range(len(legs)):
             yaw, goal = headings[i], legs[i]
-            for _ in range(2):  # the turn is open loop: check and correct the heading before driving
-                err = (yaw - io.base_xy_yaw()[2] + math.pi) % (2 * math.pi) - math.pi
-                if abs(err) < 0.01:
-                    break
-                io.rotate_base(err)
+            self.turn_to(yaw)  # the turn is open loop: check and correct the heading before driving
             h = np.array([math.cos(yaw), math.sin(yaw)])
             for _ in range(3):
                 b = io.base_xy_yaw()
@@ -2101,7 +2252,8 @@ class FoldTask:
                 if nxt is not None:
                     legs[-1], headings[-1] = nxt
         b = io.base_xy_yaw()
-        self.ev("reposition_reached", base=b, planned=sp["pose"])
+        b[2] = self.true_heading()  # the model goes into the new frame at the base's real heading
+        self.ev("reposition_reached", base=b, planned=sp["pose"], odom_yaw=float(io.base_xy_yaw()[2]))
         sp["reanchor_pose"] = [float(v) for v in b]  # old plan frame -> new: G.to_frame(p, reanchor_pose)
         io.reanchor()
         self.transform_model(lambda xy: G.to_frame(xy, b))
@@ -2167,6 +2319,8 @@ class FoldTask:
         self.folds = [(one(a), one(b), one(c)) for a, b, c in self.folds]
         for st in self.steps:
             st["grasp"] = one(st["grasp"])
+            if st.get("anchor") is not None:
+                st["anchor"] = one(st["anchor"])
         self.landmarks = {k: one(v) for k, v in self.landmarks.items()}
         self.bev0 = G.raster(self.flat_pts, *self.grid)
         self._save()
@@ -2197,9 +2351,11 @@ class FoldTask:
                 return xy
         return None
 
-    def pick_place(self, grasp_xy, target_xy, label, kind="step", low=False):
+    def pick_place(self, grasp_xy, target_xy, label, kind="step", low=False, measured=False):
         """low=True grasps at single-layer height whatever the fold model predicts (used on the
-        retry after an empty grasp: a pinch closed above the cloth is the usual cause)."""
+        retry after an empty grasp: a pinch closed above the cloth is the usual cause).
+        measured=True: the grasp was set from the gripper camera's view of the edge (edge_correct),
+        so grasp_offset_x (a head-camera correction) is not added."""
         cell = self.grid[2] ** 2
         cloud = self._cloud()
         grasp_xy, target_xy = np.asarray(grasp_xy, float), np.asarray(target_xy, float)
@@ -2208,7 +2364,7 @@ class FoldTask:
         if dist < 0.02:
             self.log.info(f"{label}: already in place, skip")
             return True
-        if getattr(self, "grasp_offset_x", 0.0):
+        if getattr(self, "grasp_offset_x", 0.0) and not measured:
             # Where the arm lands vs where the head camera put the cloth, along the base's heading
             # (grasp_offset_x). Grasp and place move together, so the fold line stays put.
             dx = np.array([self.grasp_offset_x, 0.0])
@@ -2350,6 +2506,89 @@ class FoldTask:
         io.lower_to(hover)
         return True
 
+    def _signed_dist(self, mask):
+        """xy (N,2) -> signed distance (m) from the edge of a plan-grid cloth mask, positive inside."""
+        import cv2
+        gx, gy, res = self.grid
+        m = mask.astype(np.uint8)
+        sd = (cv2.distanceTransform(m, cv2.DIST_L2, 5) - cv2.distanceTransform(1 - m, cv2.DIST_L2, 5)) * res
+
+        def f(xy):
+            xy = np.asarray(xy, float)
+            c = np.round((xy[:, 0] - gx[0]) / res).astype(int)
+            r = np.round((xy[:, 1] - gy[0]) / res).astype(int)
+            ok = (r >= 0) & (r < m.shape[0]) & (c >= 0) & (c < m.shape[1])
+            out = np.full(len(xy), -1.0)
+            out[ok] = sd[r[ok], c[ok]]
+            return out
+        return f
+
+    EDGE_FAILS_OFF = 2  # gripper colour frames missing this many grasps in a row: edge check off for the run
+
+    def edge_correct(self, st, grasp, fold):
+        """Edge check (edge_check:=correct / log): at hover over the grasp, the gripper camera finds
+        the cloth's real edge (edge_check.py) and logs how far in from it the grasp is
+        (edge_cm: the head camera's error). With correct, returns the point edge_inset in from that
+        edge nearest the step's anchor (no more than edge_max_move away, still on the flap);
+        otherwise, or when the camera cannot tell cloth from floor, None (keep the grasp)."""
+        if getattr(self, "edge_check", "none") == "none" or self.last_obs is None or not self.last_obs.any():
+            return None
+        io, label = self.io, st["label"]
+        tgt = G.target_for(grasp, fold)
+        pitches = self.step_pitches(grasp, tgt)
+        if pitches is None:
+            return None
+        hover = self.table_z + (self.hover_floor if self.table_z < self.low_z else 0.10)
+        io.set_pitch(pitches[0])
+        io.hold_heading()
+        io.move_to(np.r_[grasp, hover], tol=0.003)
+        try:
+            rgb, K, R, t = io.capture_gripper_rgb()
+        except Exception as e:  # noqa: BLE001  (no colour stream: fold on with the head camera's grasp)
+            self.edge_fails = getattr(self, "edge_fails", 0) + 1
+            self.log.warn(f"{label}: edge check: {e}")
+            self.ev("edge_check", step=label, error=str(e))
+            if self.edge_fails >= self.EDGE_FAILS_OFF:
+                self.log.warn("edge check off for this run: no gripper camera colour frames")
+                self.edge_check = "none"
+            return None
+        self.edge_fails = 0
+        try:
+            depth = io.capture_gripper_depth(timeout=1.0)
+        except Exception:  # noqa: BLE001  (fingers then are not masked; the check still runs)
+            depth = None
+        anchor = st.get("anchor")
+        res = EC.check(rgb, K, R, t, self.table_z, self._signed_dist(self.last_obs), grasp, anchor=anchor,
+                       inset=self.edge_inset, max_move=self.edge_max_move, depth=depth,
+                       flap_ok=lambda xy: self.flap_depth(xy, fold) >= self.FLAP_MIN)
+        n = self.n_edge = getattr(self, "n_edge", 0) + 1
+        info = {k: res[k] for k in ("ok", "reason", "edge_cm", "edge_after_cm", "moved_cm", "accuracy",
+                                    "n_cloth", "n_floor", "applied")}
+        self.ev("edge_check", step=label, mode=self.edge_check, given=grasp, corrected=res["grasp"],
+                anchor=anchor, at=io.grasp_point(), name=f"edge{n:03d}", **info)
+        if res["edge_cm"] is not None:
+            self.log.info(f"{label}: gripper camera: grasp {res['edge_cm']:+.1f} cm in from the real edge"
+                          + (f" -> moved {res['moved_cm']:.1f} cm, now {res['edge_after_cm']:+.1f} cm in"
+                             if res["ok"] and self.edge_check == "correct" else "")
+                          + ("" if res["ok"] else f" (kept: {res['reason']})"))
+        else:
+            self.log.warn(f"{label}: edge check: {res['reason']}; grasp kept")
+        if self.out:
+            try:
+                import cv2
+                cap = self.out / "captures"
+                cap.mkdir(exist_ok=True)
+                cv2.imwrite(str(cap / f"edge{n:03d}_rgb.png"), cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR))
+                (cap / f"edge{n:03d}.json").write_text(json.dumps(RL._jsonable(
+                    {"K": K, "R": R, "t": t, "grasp": grasp, "anchor": anchor, "step": label, "surface_z": self.table_z})))
+                cv2.imwrite(str(self.out / f"edge_{n:02d}_{label.split()[0].replace('/', 'of')}.png"),
+                            EC.debug_image(rgb, K, R, t, self.table_z, res, anchor))
+            except Exception:  # noqa: BLE001  (recording only)
+                pass
+        if res["ok"] and self.edge_check == "correct" and res["applied"]:
+            return np.asarray(res["grasp"], float)
+        return None
+
     def _cloth_dist(self, mask, xy):
         pts = G.mask_points(mask, *self.grid)
         return float(np.min(np.linalg.norm(pts - np.asarray(xy), axis=1))) if len(pts) else float("inf")
@@ -2482,11 +2721,17 @@ class FoldTask:
                         cm=round(100 * float(np.linalg.norm(slid - grasp)), 1))
                 self.log.warn(f"{st['label']}: grasp slid {100 * np.linalg.norm(slid - grasp):.0f} cm toward the robot to be in reach")
                 grasp, tgt = slid, G.target_for(slid, fold)
+        measured = False
+        fixed = self.edge_correct(st, grasp, fold)
+        if fixed is not None:
+            ft = G.target_for(fixed, fold)
+            if self.step_pitches(fixed, ft) is not None:
+                grasp, tgt, measured = fixed, ft, True
         self.ev("grasp_choice", step=st["label"], attempt=attempt, planned=st["grasp"], chosen=grasp, target=tgt,
-                low=post_lift_miss)
+                low=post_lift_miss, edge_measured=measured)
         if post_lift_miss:
             self.log.warn(f"{st['label']}: retrying at single-layer height")
-        self.pick_place(grasp, tgt, st["label"], low=post_lift_miss)
+        self.pick_place(grasp, tgt, st["label"], low=post_lift_miss, measured=measured)
         f = st["fold"]
         if all(s["fold"] != f for s in self.steps[k + 1:]) and f not in self.folds_done:
             self.folds_done.append(f)
@@ -2661,6 +2906,10 @@ class FoldNode(Node):
         dp("grasp_frame", "link_grasp_center")
         dp("joint_states_topic", "/stretch/joint_states")
         dp("odom_topic", "/odom")
+        # Reposition's turns: "imu" closes them on the base gyro (odometry's heading misses the
+        # wheels' slip on carpet) and falls back to odometry without one | "odom"
+        dp("turn_heading", "imu")
+        dp("imu_topic", "/imu_mobile_base")
         dp("image_topic", "/camera/color/image_raw")
         dp("camera_info_topic", "/camera/color/camera_info")
         dp("table_z", 0.74)  # used as-is only with table_source=param
@@ -2704,6 +2953,14 @@ class FoldNode(Node):
         dp("pinch_min_delta", 0.002)  # rad: threshold before calibration, and the floor after it
         dp("grasp_vision", "none")  # gripper camera: "require" (must see cloth hanging) | "log" (record only) | "none"
         dp("gripper_depth_topic", "/gripper_camera/depth/image_rect_raw")
+        # Edge check at hover before each grasp (FoldTask.edge_correct, edge_check.py): the gripper
+        # camera finds the cloth's real edge. "correct": move the grasp to edge_inset from it |
+        # "log": measure only | "none"
+        dp("edge_check", "none")
+        dp("edge_inset", 0.008)  # m in from the real edge
+        dp("edge_max_move", 0.03)  # m: a correction larger than this is not trusted (the grasp stays)
+        dp("gripper_color_topic", "/gripper_camera/color/image_rect_raw")
+        dp("gripper_color_info_topic", "/gripper_camera/color/camera_info")
         dp("gripper_depth_info_topic", "/gripper_camera/depth/camera_info")
         dp("vision_radius", 0.06)  # m around the grasp centre (horizontal): the surface looked at under the gripper
         # Surface area (of the ~113 cm2 looked at) hidden after the lift that counts as held. Held
