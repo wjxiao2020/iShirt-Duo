@@ -527,3 +527,33 @@ def test_reposition_hands_the_model_over_at_the_real_position_when_odometry_drif
     rp = t.side["reanchor_pose"]
     assert rp[:2] == pytest.approx([io.x, io.y], abs=0.01)  # the real position, not odometry's
     assert np.hypot(io.ox - io.x, io.oy - io.y) > 0.05  # odometry really did drift here
+
+
+def _camera(io, world):
+    """Head camera of the fake base: the real shirt (world frame) as seen from the base's true pose,
+    drawn in the plan frame where the base believes it is."""
+    def observe(purpose="", looks=None):
+        p = G.to_frame(world, (io.x, io.y, io.yaw))
+        b = io.base_xy_yaw()
+        c, s = np.cos(b[2]), np.sin(b[2])
+        return G.raster(p @ np.array([[c, s], [-s, c]]) + b[:2], GX, GY, RES)
+    return observe
+
+
+def test_a_stance_move_that_drifts_is_finished_on_the_shirt():
+    # Run 20261207-171307: turns ended 7 and 14 deg off and a 1.25 m leg ran 14 cm past the hem; one
+    # look at the end only moved the model onto the shirt, the base stayed where it was.
+    t, io = _task(slip=0.08, gyro=None)  # no gyro: every turn ends 8% short and the robot cannot tell
+    world = t._cloud().copy()
+    t.observe = _camera(io, world)
+    events = []
+    t.ev = lambda kind, **d: events.append((kind, d))
+    t.save_plan = t._save = lambda *a, **k: None
+    assert t.reposition() is True
+    planned = np.asarray(t.side["pose"], float)  # the stance as planned, in the frame the move started in
+    errs = [d for k, d in events if k == "stance_error"]
+    assert errs[0]["off_cm"] > 3.0  # dead reckoning alone arrives off the stance
+    assert np.hypot(io.x - planned[0], io.y - planned[1]) < 0.04  # really on it now
+    assert abs((io.yaw - planned[2] + np.pi) % (2 * np.pi) - np.pi) < np.radians(4)
+    # And the model the next grasps use sits on the real shirt.
+    assert G.iou(G.raster(t._cloud(), GX, GY, RES), t.observe()) > 0.85
