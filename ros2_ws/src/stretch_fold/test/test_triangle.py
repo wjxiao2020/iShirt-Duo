@@ -38,11 +38,21 @@ def test_axes_point_from_hem_to_shoulders():
     assert w == pytest.approx(W) and h == pytest.approx(H)
 
 
-def test_plan_has_eight_steps_front_then_side():
+def test_plan_has_six_steps_front_then_side():
     steps, folds = G.plan_triangle(landmarks())
-    assert len(steps) == 8 and len(folds) == 8
-    assert [s["stance"] for s in steps] == ["front"] * 2 + ["side"] * 6
+    assert len(steps) == 6 and len(folds) == 6
+    assert [s["stance"] for s in steps] == ["front"] * 2 + ["side"] * 4
     assert steps[0]["grasp"][0] < 0 < steps[1]["grasp"][0]  # left sleeve first
+
+
+def test_sleeves_grip_the_middle_of_the_cuff_and_land_on_the_body():
+    L = landmarks()
+    steps, folds = G.plan_triangle(L)
+    for k, name in ((0, "left"), (1, "right")):
+        g = steps[k]["grasp"]
+        assert np.linalg.norm(g - np.asarray(L[f"sleeve_{name}_end"])) == pytest.approx(0.015, abs=1e-6)
+        t = G.target_for(g, folds[steps[k]["fold"]])
+        assert abs(t[0]) < W / 2  # the cuff lands inside the body's side
 
 
 def test_hem_corners_meet_on_the_centre_line_half_the_width_up():
@@ -54,15 +64,28 @@ def test_hem_corners_meet_on_the_centre_line_half_the_width_up():
         assert t[1] - hem_y == pytest.approx(W / 2, abs=0.025)
 
 
-def test_tip_goes_to_the_collar_and_the_fold_ends_small():
+def test_tip_goes_3_cm_past_the_collar():
     steps, folds = G.plan_triangle(landmarks())
-    tip = G.target_for(steps[4]["grasp"], folds[steps[4]["fold"]])
-    assert tip == pytest.approx([0.0, COLLAR_Y], abs=0.02)
+    tip_line = folds[steps[4]["fold"]]
+    tip = G.target_for(np.array([0.0, COLLAR_Y - H]), tip_line)  # the tip itself, at the hem centre
+    assert tip == pytest.approx([0.0, COLLAR_Y + 0.03], abs=1e-6)
+    grasp = G.target_for(steps[4]["grasp"], tip_line)
+    assert grasp[1] > COLLAR_Y  # the grasp lands past the collar too
+
+
+def test_last_fold_is_left_edge_onto_right_edge_and_the_fold_ends_small():
+    steps, folds = G.plan_triangle(landmarks())
+    g = steps[5]["grasp"]
+    t = G.target_for(g, folds[steps[5]["fold"]])
+    assert g[0] == pytest.approx(-W / 2 + 0.015) and t[0] == pytest.approx(W / 2 - 0.015)
+    assert t[1] == pytest.approx(g[1])
+    f = 0.5 * (H + 0.03)
+    assert g[1] - (COLLAR_Y - H) == pytest.approx(0.5 * (f + H))  # half way up what is left
     pts, _ = shirt_pts()
     out = G.apply_folds(pts, folds)
     w, h = np.ptp(out[:, 0]), np.ptp(out[:, 1])
-    assert w == pytest.approx(W / 3, abs=0.04)  # letter fold: a third of the width
-    assert h == pytest.approx(H / 4, abs=0.04)  # halved twice
+    assert w == pytest.approx(W / 2, abs=0.04)  # folded in half across
+    assert h == pytest.approx(H / 2, abs=0.04)  # bottom half folded up
 
 
 def test_side_stance_is_left_of_the_shirt_heading_along_it():
@@ -300,7 +323,7 @@ def test_hem_corners_are_required():
 
 
 def test_unreachable_hem_corner_stops_instead_of_skipping():
-    """Run 142757: step 4 skipped, then the tip, thirds and last fold went onto half a triangle."""
+    """Run 142757: step 4 skipped, then the later folds went onto half a triangle."""
     t, io = _task()
     t.skip_unreachable, t.skipped_steps, t.side["done"] = True, set(), True
     errors = []
@@ -310,9 +333,9 @@ def test_unreachable_hem_corner_stops_instead_of_skipping():
     assert t.check_reach_or_skip(3) is False
     assert 3 not in t.skipped_steps
     assert "move the shirt 8 cm toward the robot" in errors[-1]
-    assert t.check_reach_or_skip(6) is True  # a later step that is not required still skips
+    assert t.check_reach_or_skip(5) is True  # a later step that is not required still skips
     t.check_reach = lambda k: False
-    assert t.check_reach_or_skip(6) is True and 6 in t.skipped_steps
+    assert t.check_reach_or_skip(5) is True and 5 in t.skipped_steps
 
 
 def test_sim_eval_maps_side_frame_back_to_odom():

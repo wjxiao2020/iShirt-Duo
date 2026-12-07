@@ -193,15 +193,17 @@ def shirt_axes(L):
     return c, u, v, W, float((sh - c) @ v)
 
 
-def plan_triangle(L, inset=0.015):
-    """Fold in eight pick-places (same (steps, folds) format as plan_from_landmarks):
+def plan_triangle(L, inset=0.015, overshoot=0.03):
+    """Fold in six pick-places (same (steps, folds) format as plan_from_landmarks):
 
-    1-2. Each sleeve's top corner (end edge, shoulder side) over the armpit-shoulder line.
+    1-2. Each sleeve: the middle of the cuff edge, `inset` in toward the body, over the
+         armpit-shoulder line.
     3-4. Each hem corner up and in at 45 degrees to the centre line, half the hem width above
          the hem: the two flaps make a triangle with its tip at the hem centre.
-    5.   The tip up to the collar (fold line half way up).
-    6-7. Letter fold: each bottom corner over by 2/3 of the width (lines at the thirds).
-    8.   Bottom centre up to the top.
+    5.   The tip up to `overshoot` past the shoulder line (the collar), so it lies on top of the
+         collar, not tucked under it.
+    6.   The middle of the left edge all the way over onto the right edge (fold line: the centre
+         line).
 
     Steps carry "stance": "front" (sleeves, from where the robot parks) or "side" (the rest,
     after FoldTask.reposition has moved the robot to the shirt's -x side)."""
@@ -211,35 +213,37 @@ def plan_triangle(L, inset=0.015):
     # Sleeve "left/right" by plan-frame x (the perceived names flip with the shirt's orientation).
     sides = []
     for name in ("left", "right"):
-        top = P.get(f"sleeve_{name}_top", P.get(f"sleeve_{name}_end", P.get(f"sleeve_{name}_high")))
-        sides.append((top, P[f"armpit_{name}"], P[f"shoulder_{name}"]))
+        end = P.get(f"sleeve_{name}_end", P.get(f"sleeve_{name}_high", P.get(f"sleeve_{name}_top")))
+        sides.append((end, P[f"armpit_{name}"], P[f"shoulder_{name}"]))
     sides.sort(key=lambda s: s[0][0])
     folds, steps = [], []
-    for i, (top, arm, sh) in enumerate(sides):
-        folds.append((arm, sh, top))
-        steps.append({"label": f"{i + 1}/8 {'Left' if i == 0 else 'Right'} sleeve over", "grasp": top,
+    for i, (end, arm, sh) in enumerate(sides):
+        # In from the cuff toward the middle of the fold line, at most half way there.
+        d = 0.5 * (arm + sh) - end
+        n = float(np.linalg.norm(d))
+        grasp = end + min(inset, 0.5 * n) * d / max(n, 1e-9)
+        folds.append((arm, sh, end))
+        steps.append({"label": f"{i + 1}/6 {'Left' if i == 0 else 'Right'} sleeve over", "grasp": grasp,
                       "fold": i, "stance": "front"})
     h = 0.5 * W  # 45 degrees: the corners meet half the hem width above the hem
+    f = 0.5 * (H + overshoot)  # the tip (at the hem centre) lands at 2 f = H + overshoot
+    mid = 0.5 * (f + H)  # half way up what is left after step 5
     folds += [
         (at(0, 0), at(-h, h), at(-0.5 * W, 0)),
         (at(0, 0), at(h, h), at(0.5 * W, 0)),
-        (at(-1, 0.5 * H), at(1, 0.5 * H), at(0, 0)),
-        (at(-W / 6, 0), at(-W / 6, 1), at(-0.5 * W, 0.5 * H)),
-        (at(W / 6, 0), at(W / 6, 1), at(0.5 * W, 0.5 * H)),
-        (at(-1, 0.75 * H), at(1, 0.75 * H), at(0, 0.5 * H)),
+        (at(-1, f), at(1, f), at(0, 0)),
+        (at(0, 0), at(0, 1), at(-0.5 * W, mid)),
     ]
     side = [
-        ("3/8 Left hem corner to the centre", at(-0.5 * W + inset, inset), 2),
-        ("4/8 Right hem corner to the centre", at(0.5 * W - inset, inset), 3),
-        ("5/8 Hem tip up to the collar", at(0, inset), 4),
-        ("6/8 Left third over", at(-0.5 * W + inset, 0.5 * H + inset), 5),
-        ("7/8 Right third over", at(0.5 * W - inset, 0.5 * H + inset), 6),
-        ("8/8 Bottom up to the top", at(0, 0.5 * H + inset), 7),
+        ("3/6 Left hem corner to the centre", at(-0.5 * W + inset, inset), 2),
+        ("4/6 Right hem corner to the centre", at(0.5 * W - inset, inset), 3),
+        ("5/6 Hem tip up past the collar", at(0, inset), 4),
+        ("6/6 Left edge over onto the right edge", at(-0.5 * W + inset, mid), 5),
     ]
     # Steps 3-4 make the triangle every later fold is laid on: without one of them the rest folds a
     # half-made shape, so they are never skipped (skip_unreachable), the fold stops instead.
-    steps += [{"label": lab, "grasp": g, "fold": f, "stance": "side", **({"required": True} if f in (2, 3) else {})}
-              for lab, g, f in side]
+    steps += [{"label": lab, "grasp": g, "fold": f_, "stance": "side", **({"required": True} if f_ in (2, 3) else {})}
+              for lab, g, f_ in side]
     return steps, folds
 
 

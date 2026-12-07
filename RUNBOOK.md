@@ -37,10 +37,11 @@ Don't start the gripper camera; the fold launch does that.
 ```bash
 ros2 launch stretch_fold fold_robot.launch.py shirt:="white tee" surface:="lab floor" operator:=sean notes:="..."
 ```
-Order (`fold_style:=triangle`, the default): left sleeve over, right sleeve over, from where it parks; then
+Order (`fold_style:=triangle`, the default, six steps): left sleeve over, right sleeve over, from where it parks; then
 `Reposition` (backs up past the shirt's left end, turns 90°, drives alongside it; hand on the run-stop), a new
-look, and six folds from the side: left and right hem corners up to the centre (the bottom becomes a triangle;
-both required), the tip up to the collar, letter fold (left third, right third), bottom up to the top.
+look, and four folds from the side: left and right hem corners up to the centre (the bottom becomes a
+triangle; both required), the tip up to 3 cm past the collar, then the left edge all the way onto the right.
+Sleeves are gripped at the middle of the cuff.
 "Left" = the end toward the robot's back. The rectangle fold (sleeves in, left half onto the right, collar
 to hem) is `fold_style:=rectangle`. The defaults are the floor setup, so pass nothing else.
 - Ends with a `[push_runs]` line: `pushed` is good. `NOT pushed` means the run is safe on the robot; push it in section 6.
