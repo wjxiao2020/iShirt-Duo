@@ -6,12 +6,15 @@ import types
 import numpy as np
 import pytest
 
-fold_node = pytest.importorskip("stretch_fold.fold_node")
+pytest.importorskip("rclpy")
+import time  # noqa: E402
+from stretch_fold.errors import MotionError  # noqa: E402
+from stretch_fold.robot_io import StretchIO  # noqa: E402
 
 
 def _io(x, y, yaw):
     """StretchIO whose base sits at (x, y, yaw) in odom (as after re-parking with the driver running)."""
-    io = object.__new__(fold_node.StretchIO)
+    io = object.__new__(StretchIO)
     io.log = types.SimpleNamespace(info=lambda *a: None, warn=lambda *a: None)
     io.ev = lambda kind, **d: None
     io.plan_frame, io.base_frame, io.grasp_frame, io.origin = "odom", "base_link", "link_grasp_center", None
@@ -31,7 +34,7 @@ def test_moved_robot_plans_from_its_current_pose():
 
 def test_waits_for_tf_before_anchoring(monkeypatch):
     # Run 20261201-124926: link_grasp_center not in TF yet ~3 s after start-up.
-    monkeypatch.setattr(fold_node.time, "sleep", lambda s: None)
+    monkeypatch.setattr(time, "sleep", lambda s: None)
     io = _io(0.0, 0.0, 0.0)
     ok = io.tf.lookup_transform
     misses = {"link_grasp_center": 3}
@@ -48,9 +51,9 @@ def test_waits_for_tf_before_anchoring(monkeypatch):
 
 
 def test_tf_wait_gives_up_with_a_clear_error(monkeypatch):
-    monkeypatch.setattr(fold_node.time, "sleep", lambda s: None)
+    monkeypatch.setattr(time, "sleep", lambda s: None)
     io = _io(0.0, 0.0, 0.0)
     io.grasp_frame = "link_grasp_center"
     io.tf = types.SimpleNamespace(lookup_transform=lambda *a, **k: (_ for _ in ()).throw(RuntimeError("no frame")))
-    with pytest.raises(fold_node.MotionError, match="no TF"):
+    with pytest.raises(MotionError, match="no TF"):
         io.wait_for_tf(timeout=0.0)

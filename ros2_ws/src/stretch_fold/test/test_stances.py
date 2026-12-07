@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 from stretch_fold import geometry as G
+from stretch_fold.task import FoldTask
 from test_triangle import COLLAR_Y, landmarks, shirt_pts
 
 
@@ -89,12 +90,11 @@ def test_bottom_route_goes_around_the_other_end_when_the_near_one_is_blocked():
 
 
 def test_flap_depth_says_which_side_of_the_fold_line():
-    from stretch_fold import fold_node
     fold = (np.array([0.1, 0.0]), np.array([0.1, 1.0]), np.array([0.2, 0.5]))  # flap at x > 0.1
-    assert fold_node.FoldTask.flap_depth([0.15, 0.3], fold) == pytest.approx(0.05)
-    assert fold_node.FoldTask.flap_depth([0.105, 0.3], fold) < fold_node.FoldTask.FLAP_MIN  # the bad snap (< 1 cm)
-    assert fold_node.FoldTask.flap_depth([0.114, 0.3], fold) > fold_node.FoldTask.FLAP_MIN  # run 131505 second sleeve
-    assert fold_node.FoldTask.flap_depth([0.0, 0.3], fold) < 0
+    assert FoldTask.flap_depth([0.15, 0.3], fold) == pytest.approx(0.05)
+    assert FoldTask.flap_depth([0.105, 0.3], fold) < FoldTask.FLAP_MIN  # the bad snap (< 1 cm)
+    assert FoldTask.flap_depth([0.114, 0.3], fold) > FoldTask.FLAP_MIN  # run 131505 second sleeve
+    assert FoldTask.flap_depth([0.0, 0.3], fold) < 0
 
 
 def test_centre_on_moves_a_model_that_is_far_off_onto_the_seen_cloth():

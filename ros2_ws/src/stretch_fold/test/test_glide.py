@@ -4,13 +4,16 @@
 import numpy as np
 import pytest
 
-fold_node = pytest.importorskip("stretch_fold.fold_node")
-IO = fold_node.StretchIO
+pytest.importorskip("rclpy")
+from stretch_fold.arm import PITCH_DOWN  # noqa: E402
+from stretch_fold.errors import Unreachable  # noqa: E402
+from stretch_fold.robot_io import StretchIO  # noqa: E402
+IO = StretchIO
 
 
 def _io(ext=0.30, lift=0.30):
     io = object.__new__(IO)
-    io.pitch = fold_node.PITCH_DOWN
+    io.pitch = PITCH_DOWN
     io.lift_range, io.lift_min, io.ext_max = (0.1, 1.09), {}, 0.52
     q = {"wrist_extension": ext, "joint_lift": lift}
     io.joint = lambda name: q[name]
@@ -44,5 +47,5 @@ def test_long_glide_splits_under_the_driver_timeout():
 
 
 def test_glide_out_of_reach_raises():
-    with pytest.raises(fold_node.Unreachable):
+    with pytest.raises(Unreachable):
         _io().glide_plan([0.0, -0.80, 0.30])

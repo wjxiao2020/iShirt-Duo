@@ -6,9 +6,12 @@ import types
 import numpy as np
 import pytest
 
-fold_node = pytest.importorskip("stretch_fold.fold_node")
+pytest.importorskip("rclpy")
+from stretch_fold.arm import PITCH_DOWN  # noqa: E402
+from stretch_fold.errors import MotionError, Unreachable  # noqa: E402
+from stretch_fold.task import FoldTask  # noqa: E402
 
-DOWN, FWD = fold_node.PITCH_DOWN, -1.05
+DOWN, FWD = PITCH_DOWN, -1.05
 # Grasp-centre reach out from the base centre (-y), as measured on stretch-se3-3134.
 BANDS = {DOWN: (0.115, 0.635), FWD: (0.248, 0.768)}
 RISE = 0.122  # grasp centre rises this much going from pointing down to FWD at the same lift
@@ -36,7 +39,7 @@ class Arm:
 
     def move_to(self, p, **kw):
         if not self.reachable(p, margin=0.01):
-            raise fold_node.Unreachable(f"{p} at pitch {self.pitch}")
+            raise Unreachable(f"{p} at pitch {self.pitch}")
         self.p = np.asarray(p, float).copy()
         self.log.append(("move", self.pitch, float(p[1])))
         return 0.0
@@ -67,14 +70,14 @@ def _task(pitches=(DOWN, FWD)):
         io=io, pitches=list(pitches), table_z=0.015, hover_floor=0.06, layer_t=0.002, grasp_dz=0.0, overshoot=0.02,
         place_height=0.025, lift_frac=0.55, pickup_lift=0.02, lay_height_ratio=0.3, grasp_check="none", grid=(None, None, 0.005),
         executed=[], t0=0.0, log=types.SimpleNamespace(info=lambda *a: None, warn=lambda *a: None), events=[],
-        PITCH_TURN_Z=fold_node.FoldTask.PITCH_TURN_Z, PLACE_SHORT_MAX=fold_node.FoldTask.PLACE_SHORT_MAX,
-        REACH_STEP=fold_node.FoldTask.REACH_STEP)
+        PITCH_TURN_Z=FoldTask.PITCH_TURN_Z, PLACE_SHORT_MAX=FoldTask.PLACE_SHORT_MAX,
+        REACH_STEP=FoldTask.REACH_STEP)
     t.ev = lambda kind, **d: t.events.append((kind, d))
     t._cloud = lambda: np.zeros((0, 2))
     t.record_gripper_frame = lambda *a: None
     t.vision_reference = lambda *a: None
     for name in ("_reaches", "pitch_for", "step_pitches", "grasp_z", "place_goal"):
-        setattr(t, name, getattr(fold_node.FoldTask, name).__get__(t))
+        setattr(t, name, getattr(FoldTask, name).__get__(t))
     return t
 
 
@@ -96,7 +99,7 @@ def test_reach_pitch_off_keeps_wrist_down_only():
 
 def test_fold_across_the_shirt_turns_the_wrist_in_the_air():
     t = _task()
-    fold_node.FoldTask.pick_place(t, np.array([0.0, -0.20]), np.array([0.0, -0.75]), "7/7 hem up")
+    FoldTask.pick_place(t, np.array([0.0, -0.20]), np.array([0.0, -0.75]), "7/7 hem up")
     turns = [e for e in t.io.log if e[0] == "turn"]
     assert len(turns) == 1 and turns[0][1] == FWD
     # Turned with the gripper well above the surface, before any move that needs the forward pitch.
@@ -110,7 +113,7 @@ def test_fold_across_the_shirt_turns_the_wrist_in_the_air():
 def test_step_within_one_band_never_turns_mid_carry():
     t = _task()
     t.io.pitch = FWD
-    fold_node.FoldTask.pick_place(t, np.array([0.0, -0.30]), np.array([0.25, -0.30]), "5/7 hem corner")
+    FoldTask.pick_place(t, np.array([0.0, -0.30]), np.array([0.25, -0.30]), "5/7 hem corner")
     turns = [e for e in t.io.log if e[0] == "turn"]
     assert turns == [("turn", DOWN, pytest.approx(0.98 - RISE))]  # set_pitch at the top, before the grasp
     assert t.io.log.index(turns[0]) < t.io.log.index(("grip", True))
@@ -121,7 +124,7 @@ def test_overshoot_past_reach_places_at_the_limit_without_dropping():
     mid-carry and the gripper opened in the air. Now the place stops at the reach limit."""
     t = _task(pitches=(DOWN,))
     hi = BANDS[DOWN][1]
-    fold_node.FoldTask.pick_place(t, np.array([0.0, -0.40]), np.array([0.0, -(hi + 0.005)]), "1/8 sleeve")
+    FoldTask.pick_place(t, np.array([0.0, -0.40]), np.array([0.0, -(hi + 0.005)]), "1/8 sleeve")
     moves = [e for e in t.io.log if e[0] == "move"]
     assert all(-y <= hi + 0.01 + 1e-9 for _, _, y in moves)
     assert -moves[-1][2] >= hi  # as far as it reaches, not short
@@ -133,8 +136,8 @@ def test_place_far_past_reach_refuses_before_grasping():
     t = _task(pitches=(DOWN,))
     t.step_pitches = lambda g, p: (DOWN, DOWN)  # planned with a stale base pose
     hi = BANDS[DOWN][1]
-    with pytest.raises(fold_node.Unreachable):
-        fold_node.FoldTask.pick_place(t, np.array([0.0, -0.40]), np.array([0.0, -(hi + 0.10)]), "4/8 far corner")
+    with pytest.raises(Unreachable):
+        FoldTask.pick_place(t, np.array([0.0, -0.40]), np.array([0.0, -(hi + 0.10)]), "4/8 far corner")
     assert ("grip", True) not in t.io.log
 
 
@@ -145,10 +148,10 @@ def test_failed_carry_lowers_before_letting_go():
     def stall(p, **kw):
         moves.append(p)
         if len(moves) > 1:
-            raise fold_node.MotionError("base stalled")
+            raise MotionError("base stalled")
         t.io.p = np.asarray(p, float).copy()
     t.io.move_to = stall
-    with pytest.raises(fold_node.MotionError):
-        fold_node.FoldTask.pick_place(t, np.array([0.0, -0.30]), np.array([0.0, -0.50]), "1/8 sleeve")
+    with pytest.raises(MotionError):
+        FoldTask.pick_place(t, np.array([0.0, -0.30]), np.array([0.0, -0.50]), "1/8 sleeve")
     assert t.io.log[-1] == ("grip", False)
     assert t.io.p[2] == pytest.approx(t.table_z + t.place_height)  # put down, then released

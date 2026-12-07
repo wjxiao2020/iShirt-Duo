@@ -4,7 +4,8 @@ import types
 
 import pytest
 
-fold_node = pytest.importorskip("stretch_fold.fold_node")
+pytest.importorskip("rclpy")
+from stretch_fold.task import FoldTask  # noqa: E402
 
 
 def _task(finger, empty=-0.243, margin=0.05, mode="gripper_pos"):
@@ -16,16 +17,16 @@ def _task(finger, empty=-0.243, margin=0.05, mode="gripper_pos"):
 
 
 def test_cloth_between_fingers_counts_as_held():
-    assert fold_node.FoldTask.holding(_task(finger=-0.063)) is True  # value seen in the ROS sim run
+    assert FoldTask.holding(_task(finger=-0.063)) is True  # value seen in the ROS sim run
 
 
 def test_fingers_at_empty_close_count_as_empty():
-    assert fold_node.FoldTask.holding(_task(finger=-0.240)) is False
+    assert FoldTask.holding(_task(finger=-0.240)) is False
 
 
 def test_check_off_or_uncalibrated_gives_no_verdict():
-    assert fold_node.FoldTask.holding(_task(finger=-0.063, mode="none")) is None
-    assert fold_node.FoldTask.holding(_task(finger=-0.063, empty=None)) is None
+    assert FoldTask.holding(_task(finger=-0.063, mode="none")) is None
+    assert FoldTask.holding(_task(finger=-0.063, empty=None)) is None
 
 
 def test_gripper_frame_recorded_at_the_closed_pinch(tmp_path):
@@ -33,8 +34,8 @@ def test_gripper_frame_recorded_at_the_closed_pinch(tmp_path):
     import json as _json
     import types as _types
     import numpy as _np
-    fn = pytest.importorskip("stretch_fold.fold_node")
-    t = object.__new__(fn.FoldTask)
+    from stretch_fold.errors import MotionError
+    t = object.__new__(FoldTask)
     t.rl, t.grasp_vision, events = _types.SimpleNamespace(dir=tmp_path), "require", []
     t.ev = lambda kind, **d: events.append((kind, d))
     depth = _np.full((4, 6), 0.20)
@@ -44,6 +45,6 @@ def test_gripper_frame_recorded_at_the_closed_pinch(tmp_path):
     meta = _json.loads((tmp_path / "captures" / "grip001_closed.json").read_text())
     assert meta["step"] == "3/8 Left hem corner" and meta["grasp"] == pytest.approx([0.1, -0.4, 0.01])
     assert (tmp_path / "captures" / "grip001_closed_depth.png").exists()
-    t.io.capture_gripper_depth = lambda timeout=3.0: (_ for _ in ()).throw(fn.MotionError("no camera"))
+    t.io.capture_gripper_depth = lambda timeout=3.0: (_ for _ in ()).throw(MotionError("no camera"))
     t.record_gripper_frame("4/8", "closed")  # never raises
     assert "error" in events[-1][1]

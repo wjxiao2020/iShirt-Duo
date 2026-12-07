@@ -1,0 +1,181 @@
+"""What the arm reaches: wrist pitch per step, the plan's reach check, CheckReach."""
+
+from __future__ import annotations
+
+import numpy as np
+
+from stretch_fold import geometry as G
+from stretch_fold.arm import PITCH_DOWN
+
+
+class ReachMixin:
+    """Reach checks for planned steps (FoldTask)."""
+
+    def calibrate_reach(self):
+        """Measure the gantry offset at reach_pitch, so steps beyond the wrist-down reach can use
+        it (pitch_for). Nothing to do with reach_pitch off."""
+        io = self.io
+        for pitch in self.pitches[1:]:
+            io.set_pitch(pitch)
+            spans = {pp: (-io.offs[pp][1], -io.offs[pp][1] + io.ext_max) for pp in (PITCH_DOWN, pitch) if pp in io.offs}
+            self.ev("reach_offset", pitch=pitch, off=io.offs[pitch], spans=spans)
+            self.log.info("grasp centre reach out from the base centre: " + ", ".join(
+                f"pitch {pp:.2f}: {a:.3f}-{b:.3f} m" for pp, (a, b) in spans.items()))
+        io.work_pose()
+        io.measure_base_clear_lift(self.base_clearance)
+        return True
+
+    def reach_planned(self, k, quiet=False):
+        """check_reach for a step done from where the robot is now; side-stance steps (before the
+        robot has moved there) are checked against the planned side pose: distance out from the
+        new drive line within the arm's span at some wrist pitch."""
+        st = self.steps[k]
+        if st.get("stance") != "side" or self.side is None or self.side.get("done"):
+            return self.check_reach(k)
+        spans = [(-self.io.offs[pt][1], self.io.ext_max - self.io.offs[pt][1]) for pt in self.pitches if pt in self.io.offs]
+        if not spans:
+            return True
+        tgt = G.target_for(st["grasp"], self.folds[st["fold"]])
+        out = -G.to_frame(np.array([st["grasp"], tgt]), self.side["pose"])[:, 1]  # distance out on the arm side
+        ok = any(all(lo + 0.01 <= d <= hi - 0.01 for d in out) for lo, hi in spans) or \
+            all(any(lo + 0.01 <= d <= hi - 0.01 for lo, hi in spans) for d in out)
+        if not ok and not quiet:
+            self.log.error(f"{st['label']}: from the side stance, grasp/place {np.round(out, 3)} m out; "
+                           "arm reaches " + ", ".join(f"{lo:.2f}-{hi:.2f}" for lo, hi in spans))
+        return ok
+
+    def stance_out_of_reach(self, pose, ks):
+        """Labels (comma-joined, '' if none) of the steps ks whose grasp or place point is out of the
+        arm's span from a base at pose (plan frame), by the same test as reach_planned."""
+        spans = [(-self.io.offs[pt][1], self.io.ext_max - self.io.offs[pt][1]) for pt in self.pitches if pt in self.io.offs]
+        if not spans:
+            return ""
+        out = []
+        for k in ks:
+            st = self.steps[k]
+            tgt = G.target_for(st["grasp"], self.folds[st["fold"]])
+            d = -G.to_frame(np.array([st["grasp"], tgt]), pose)[:, 1]  # distance out on the arm side
+            ok = any(all(lo + 0.01 <= x <= hi - 0.01 for x in d) for lo, hi in spans) or \
+                all(any(lo + 0.01 <= x <= hi - 0.01 for lo, hi in spans) for x in d)
+            if not ok:
+                out.append(st["label"])
+        return ", ".join(out)
+
+    def later_side_step(self, k):
+        """A side-stance step while the robot is still at the front stance (reach not known yet)."""
+        if self.steps[k].get("stance") == "side2":
+            return not getattr(self, "side2_done", False)  # planned only once the robot is beyond the hem
+        return self.steps[k].get("stance") == "side" and self.side is not None and not self.side.get("done")
+
+    def check_reach_or_move(self, k):
+        """CheckReach: the step's grasp and place points in reach from where the robot is now. A
+        step planned in reach from beyond the hem that is not from where the robot really stands
+        moves on to the shirt's side (Reposition2) and is checked again there."""
+        if self.check_reach(k):
+            return True
+        if (self.side is not None and self.side.get("kind") == "bottom" and self.side.get("done")
+                and self.steps[k].get("stance") == "side" and not getattr(self, "side2_done", False)):
+            # Run 20261202-133907: collar 0.92 m out from beyond the hem.
+            self.log.warn(f"{self.steps[k]['label']}: out of reach beyond the hem; moving to the shirt's side")
+            self.ev("side2_fallback", step=self.steps[k]["label"])
+            for st in self.steps[k:]:
+                st["stance"] = "side2"
+            if self.reposition_side() and self.check_reach(k):
+                return True
+        return False
+
+    def plan_in_reach(self):
+        """Every step's grasp and place point within reach, checked before the first fold (run
+        131535 folded three steps and then stopped on a shoulder 0.86 m out). Fails the plan
+        with how far to move the shirt."""
+        out = [k for k in range(len(self.steps)) if not self.reach_planned(k)]
+        later = [k for k in out if self.later_side_step(k)]
+        if later:
+            # From the side stance: only an estimate before the move. Fold what can be folded from
+            # here; CheckReach decides after Reposition, from the new pose and a new look.
+            labels = [self.steps[k]["label"] for k in later]
+            self.ev("plan_side_reach_warning", steps=labels)
+            self.log.warn(f"may be out of reach from the side stance (checked again there): {'; '.join(labels)}")
+            out = [k for k in out if k not in later]
+        if not out:
+            return True
+        far = 0.0
+        for k in out:
+            pts = np.array([self.steps[k]["grasp"], G.target_for(self.steps[k]["grasp"], self.folds[self.steps[k]["fold"]])])
+            if self.steps[k].get("stance") == "side" and self.side is not None and not self.side.get("done"):
+                pts = G.to_frame(pts, self.side["pose"])
+            far = max(far, float(np.max(-pts[:, 1])))  # distance out on the arm side
+        ends = [self.io.ext_max - self.io.offs[pt][1] for pt in self.pitches if pt in self.io.offs]
+        reach = max(ends) if ends else None
+        labels = [self.steps[k]["label"] for k in out]
+        self.ev("plan_out_of_reach", steps=labels, farthest_m=far, reach_m=reach)
+        closer = f" (arm reaches {reach:.2f} m): move the shirt {far - reach + 0.03:.2f} m toward the robot" \
+            if reach is not None and far > reach else ": move the shirt toward the robot"
+        self.log.error(f"out of reach: {'; '.join(labels)}. Farthest point {far:.2f} m out{closer} and run again")
+        return False
+
+    def _reaches(self, xy, pitch):
+        """Can the gripper at this wrist pitch get 3 cm above the surface at xy?"""
+        z = self.table_z + 0.03
+        return self.io.reachable(np.r_[xy, z], margin=0.01, pitch=pitch)
+
+    def pitch_for(self, *xys):
+        """First wrist pitch (pointing down, then reach_pitch) that reaches all of these points; None if none does."""
+        for pitch in self.pitches:
+            if all(self._reaches(xy, pitch) for xy in xys):
+                return pitch
+        return None
+
+    def step_pitches(self, grasp_xy, target_xy):
+        """(grasp pitch, place pitch) for one pick-place, or None if a point is out of reach.
+        One pitch for both when one reaches both. Each pitch covers a band as deep as the arm's
+        travel (0.52 m), and a fold across the whole shirt (hem up to the shoulders) is deeper
+        than that: then the wrist turns in the air during the carry (pick_place)."""
+        both = self.pitch_for(grasp_xy, target_xy)
+        if both is not None:
+            return both, both
+        g, t = self.pitch_for(grasp_xy), self.pitch_for(target_xy)
+        return None if g is None or t is None else (g, t)
+
+    SLIDE_MAX = 0.06  # m: how far a side-stance grasp may slide toward the robot to come within reach
+
+    SLIDE_STEP = 0.01
+
+    SLIDE_KEEP = 0.04  # m: ... staying at least this far from the fold line (on the flap)
+
+    def slide_into_reach(self, k, grasp):
+        """A side-stance step whose grasp or place point is just past the arm's reach (the far hem
+        corner and third): the nearest point on the same flap, up to SLIDE_MAX toward the robot
+        (+y, the base's drive line), that is in reach. The fold line stays put, so the flap still
+        folds there; only its last few cm trail. None if there is none (or not a side step)."""
+        st = self.steps[k]
+        if st.get("stance") not in ("side", "side2"):
+            return None
+        a, b, side_pt = (np.asarray(p, float) for p in self.folds[st["fold"]])
+        d = (b - a) / np.linalg.norm(b - a)
+        n = np.array([-d[1], d[0]])
+        s = np.sign((side_pt - a) @ n)
+        grasp = np.asarray(grasp, float)
+        for i in range(1, int(round(self.SLIDE_MAX / self.SLIDE_STEP)) + 1):
+            g = grasp + np.array([0.0, i * self.SLIDE_STEP])
+            if s * ((g - a) @ n) < self.SLIDE_KEEP:
+                return None  # slid off the flap
+            if self.step_pitches(g, G.target_for(g, self.folds[st["fold"]])) is not None:
+                return g
+        return None
+
+    def check_reach(self, k):
+        st = self.steps[k]
+        tgt = G.target_for(st["grasp"], self.folds[st["fold"]])
+        if self.step_pitches(st["grasp"], tgt) is not None:
+            return True
+        slid = self.slide_into_reach(k, st["grasp"])
+        if slid is not None:
+            self.log.info(f"{st['label']}: out of reach as planned; grasping "
+                          f"{100 * np.linalg.norm(slid - np.asarray(st['grasp'], float)):.0f} cm nearer the robot instead")
+            return True
+        for name, xy in (("grasp", st["grasp"]), ("place", tgt)):
+            if self.pitch_for(xy) is None:
+                self.log.error(f"{st['label']}: {name} point {np.round(xy, 3)} unreachable at wrist pitch "
+                               + " or ".join(f"{p_:.2f}" for p_ in self.pitches))
+        return False

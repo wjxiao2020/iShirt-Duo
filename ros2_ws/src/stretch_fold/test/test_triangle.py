@@ -122,7 +122,10 @@ def test_raster_matches_the_birdseye_grid_size():
     assert G.register(pts, obs, gx, gy, res)["dx"] == pytest.approx(0.02, abs=0.006)
 
 
-fold_node = pytest.importorskip("stretch_fold.fold_node")
+pytest.importorskip("rclpy")
+from stretch_fold.arm import PITCH_DOWN  # noqa: E402
+from stretch_fold.looks import shirt_problems  # noqa: E402
+from stretch_fold.task import FoldTask  # noqa: E402
 
 
 class Base:
@@ -171,7 +174,7 @@ def _task(slip=0.0, gyro=None):
     io._raise_clear = lambda z=0.98: io.raised.append(z)
     io.send = lambda joints, **kw: io.calls.append(("send", tuple(joints)))
     io.base_footprint = lambda: None  # no URDF: base_half_width / base_turn_radius parameters
-    t = object.__new__(fold_node.FoldTask)
+    t = object.__new__(FoldTask)
     t.io, t.grid = io, (GX, GY, RES)
     t.log = type("L", (), {"info": lambda *a: None, "warn": lambda *a: None, "error": lambda *a: None})()
     t.ev = lambda kind, **d: None
@@ -191,7 +194,7 @@ def _task(slip=0.0, gyro=None):
     t.last_obs = None
     t.obs_folds = t.realigned_folds = 0
     t.front_ty, t.table_z = -0.52, 0.0
-    t.pitches, io.offs, io.ext_max = [fold_node.PITCH_DOWN], {fold_node.PITCH_DOWN: [0.0, -0.12, -0.2]}, 0.75
+    t.pitches, io.offs, io.ext_max = [PITCH_DOWN], {PITCH_DOWN: [0.0, -0.12, -0.2]}, 0.75
     return t, io
 
 
@@ -220,10 +223,10 @@ def test_reposition_refuses_when_cloth_blocks_the_turn():
 def test_collar_first_checks():
     L = {k: np.array(v) for k, v in landmarks().items()}
     L["collar_center"] = np.array([0.0, COLLAR_Y - 0.03])
-    assert fold_node.shirt_problems(L, collar_first=True) == []
-    assert "hem is not nearer" in fold_node.shirt_problems(L, collar_first=False)[0]
+    assert shirt_problems(L, collar_first=True) == []
+    assert "hem is not nearer" in shirt_problems(L, collar_first=False)[0]
     flat = dict(L, hem_right=L["hem_left"] + [0.01, 0])  # collapsed hem (run 133209)
-    assert "hem 1 cm wide" in fold_node.shirt_problems(flat, collar_first=True)[0]
+    assert "hem 1 cm wide" in shirt_problems(flat, collar_first=True)[0]
 
 
 def test_reposition_on_the_floor_lifts_only_to_clear_lift_not_the_top():
@@ -318,7 +321,7 @@ def test_second_sleeve_grasp_follows_the_shirt_after_the_first_fold():
     t.observe = lambda purpose, looks=None: G.raster(t._cloud() + shift, GX, GY, RES)
     t.look_from = lambda bx: (bx, 0.0, -0.9)
     seen = []
-    t.step_pitches = lambda g, tgt: (fold_node.PITCH_DOWN, fold_node.PITCH_DOWN)
+    t.step_pitches = lambda g, tgt: (PITCH_DOWN, PITCH_DOWN)
     t.pick_place = lambda grasp, tgt, label, low=False: seen.append(np.asarray(grasp))
     assert t.do_step(1) is True
     assert seen[0] == pytest.approx(planned + shift, abs=0.025)  # corner grasps go EDGE_INSET (2 cm) inside
@@ -350,7 +353,7 @@ def test_far_side_grasp_slides_toward_the_robot_into_reach():
     t.side["done"] = True
     k = 3  # 4/8 Right hem corner, from the side stance
     g0 = np.array(t.steps[k]["grasp"], float)
-    t.step_pitches = lambda g, tgt: (fold_node.PITCH_DOWN,) * 2 if -min(g[1], tgt[1]) <= -g0[1] - 0.035 else None
+    t.step_pitches = lambda g, tgt: (PITCH_DOWN,) * 2 if -min(g[1], tgt[1]) <= -g0[1] - 0.035 else None
     g = t.slide_into_reach(k, g0)
     assert g is not None and g[1] - g0[1] == pytest.approx(0.04, abs=1e-9) and g[0] == g0[0]
     t.step_pitches = lambda g, tgt: None
@@ -372,7 +375,7 @@ def test_a_grasp_far_along_the_base_gets_a_look_from_there():
     io.lookup = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("no tf"))
     looks = []
     t.observe = lambda purpose, looks_=None, **kw: (looks.append(kw.get("looks")), G.raster(t._cloud(), GX, GY, RES))[1]
-    t.step_pitches = lambda g, tgt: (fold_node.PITCH_DOWN, fold_node.PITCH_DOWN)
+    t.step_pitches = lambda g, tgt: (PITCH_DOWN, PITCH_DOWN)
     t.pick_place = lambda *a, **k: True
     gx = float(t.steps[1]["grasp"][0])
     assert abs(gx) > t.LOOK_FROM_GRASP_M

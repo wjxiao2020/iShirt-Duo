@@ -74,7 +74,8 @@ def test_a_shape_nothing_like_the_model_keeps_the_model_step():
     assert r is None and info["why"]
 
 
-fold_node = pytest.importorskip("stretch_fold.fold_node")
+pytest.importorskip("rclpy")
+from stretch_fold.arm import PITCH_DOWN  # noqa: E402
 
 
 def test_do_step_grasps_the_re_found_tip():
@@ -96,7 +97,7 @@ def test_do_step_grasps_the_re_found_tip():
     t.realign = lambda obs, why, **kw: None  # the rigid fit is tested elsewhere
     events, seen = [], []
     t.ev = lambda kind, **d: events.append((kind, d))
-    t.step_pitches = lambda g, tgt: (fold_node.PITCH_DOWN, fold_node.PITCH_DOWN)
+    t.step_pitches = lambda g, tgt: (PITCH_DOWN, PITCH_DOWN)
     t.pick_place = lambda grasp, tgt, label, low=False, measured=False: seen.append(np.asarray(grasp))
     planned = np.asarray(t.steps[4]["grasp"], float)
     before = observe("reference")  # the cloth before this step folds it

@@ -9,7 +9,12 @@ import types
 import numpy as np
 import pytest
 
-fold_node = pytest.importorskip("stretch_fold.fold_node")
+pytest.importorskip("rclpy")
+import time  # noqa: E402
+from stretch_fold.arm import PITCH_DOWN  # noqa: E402
+from stretch_fold.errors import Contact, MotionError, contact_joint  # noqa: E402
+from stretch_fold.robot_io import StretchIO  # noqa: E402
+from stretch_fold.task import FoldTask  # noqa: E402
 
 CONTACT = (False, 6, 100, "joint_lift contact detected.", 0.02)
 OK = (True, 4, 0, "", 1.0)
@@ -35,18 +40,18 @@ class Lift:
 
 
 def _io(lift, responses=None):
-    io = object.__new__(fold_node.StretchIO)
+    io = object.__new__(StretchIO)
     io.log = types.SimpleNamespace(info=lambda *a: None, warn=lambda *a: None)
     io.events = []
     io.ev = lambda kind, **d: io.events.append(kind)
     io.fjt = types.SimpleNamespace(wait_for_server=lambda timeout_sec: True)
     io.lift_range = (0.1, 1.09)
-    io.pitch, io.offs, io.lift_min = fold_node.PITCH_DOWN, {}, {}
+    io.pitch, io.offs, io.lift_min = PITCH_DOWN, {}, {}
     io.set_pitch = lambda pitch: setattr(io, "pitch", pitch)
     io.joint = lambda name: lift.q
     io.grasp_point = lambda: np.array([0.0, -0.3, lift.q - MODEL_OFF])
     io.wait_settled = lambda **kw: True
-    io.work_pose = lambda: (setattr(lift, "q", 0.98), setattr(io, "pitch", fold_node.PITCH_DOWN))
+    io.work_pose = lambda: (setattr(lift, "q", 0.98), setattr(io, "pitch", PITCH_DOWN))
     if responses is None:
         io._execute = lift.execute
     else:
@@ -57,13 +62,13 @@ def _io(lift, responses=None):
 
 @pytest.fixture(autouse=True)
 def _no_sleep(monkeypatch):
-    monkeypatch.setattr(fold_node.time, "sleep", lambda s: None)
+    monkeypatch.setattr(time, "sleep", lambda s: None)
 
 
 def test_contact_joint_parses_driver_message():
-    assert fold_node.contact_joint(100, "joint_lift contact detected.") == "joint_lift"
-    assert fold_node.contact_joint(100, "wrist_extension contact detected.") == "wrist_extension"
-    assert fold_node.contact_joint(-4, "Time to execute ... exceeded") is None
+    assert contact_joint(100, "joint_lift contact detected.") == "joint_lift"
+    assert contact_joint(100, "wrist_extension contact detected.") == "wrist_extension"
+    assert contact_joint(-4, "Time to execute ... exceeded") is None
 
 
 def test_stale_flag_on_raise_is_resent():
@@ -77,17 +82,17 @@ def test_stale_flag_on_raise_is_resent():
 def test_stale_flag_on_raise_gives_up_after_retries():
     lift = Lift(q=0.142)
     io = _io(lift, [CONTACT] * 10)
-    with pytest.raises(fold_node.Contact) as e:
+    with pytest.raises(Contact) as e:
         io.send({"joint_lift": 0.98})
     assert e.value.joint == "joint_lift"
-    assert len(lift.goals) == 1 + fold_node.StretchIO.CONTACT_RETRIES_UP
+    assert len(lift.goals) == 1 + StretchIO.CONTACT_RETRIES_UP
 
 
 def test_real_contact_going_down_raises_without_retry():
     # Lowering to the grasp, the lift moves for 0.49 s and stops on the bin/carpet.
     lift = Lift(q=0.24, stop=0.158, dt=0.49)
     io = _io(lift)
-    with pytest.raises(fold_node.Contact):
+    with pytest.raises(Contact):
         io.send({"joint_lift": 0.142})
     assert len(lift.goals) == 1
 
@@ -95,16 +100,16 @@ def test_real_contact_going_down_raises_without_retry():
 def test_instant_contact_going_down_retries_once():
     lift = Lift(q=0.158)
     io = _io(lift, [CONTACT] * 5)
-    with pytest.raises(fold_node.Contact):
+    with pytest.raises(Contact):
         io.send({"joint_lift": 0.142})
-    assert len(lift.goals) == 1 + fold_node.StretchIO.CONTACT_RETRIES_DOWN
+    assert len(lift.goals) == 1 + StretchIO.CONTACT_RETRIES_DOWN
 
 
 def test_timeout_is_not_a_contact():
     io = _io(Lift(), [(False, 6, -4, "exceeded the default_goal_timeout", 10.0)])
-    with pytest.raises(fold_node.MotionError) as e:
+    with pytest.raises(MotionError) as e:
         io.send({"joint_lift": 0.5})
-    assert not isinstance(e.value, fold_node.Contact)
+    assert not isinstance(e.value, Contact)
 
 
 def test_grasp_descent_stops_on_contact_instead_of_failing():
@@ -112,7 +117,7 @@ def test_grasp_descent_stops_on_contact_instead_of_failing():
     io = _io(lift)
     assert io.lower_to(0.0, allow_contact=True) == "contact"
     assert lift.q == pytest.approx(0.158)
-    with pytest.raises(fold_node.Contact):
+    with pytest.raises(Contact):
         _io(Lift(q=0.24, stop=0.158)).lower_to(0.0)
 
 
@@ -158,17 +163,17 @@ def _check_task(readings, vision=None, calibrate=True, vision_mode="require", ma
 
 def test_first_held_grasp_sets_the_threshold():
     t = _check_task([TEE, TEE], vision=True)
-    assert fold_node.FoldTask.holding(t, "3/7 hem") is True  # judged against the 0.002 floor
+    assert FoldTask.holding(t, "3/7 hem") is True  # judged against the 0.002 floor
     assert t.margin_calibrated and t.grasp_held_margin == pytest.approx(0.5 * (TEE - EMPTY))
-    assert fold_node.FoldTask.holding(t, "5/7 hem") is True  # same bite passes the new threshold
-    assert fold_node.FoldTask.holding(_check_task([EMPTY + 0.0003], vision=False)) is False
+    assert FoldTask.holding(t, "5/7 hem") is True  # same bite passes the new threshold
+    assert FoldTask.holding(_check_task([EMPTY + 0.0003], vision=False)) is False
 
 
 def test_threads_only_bite_does_not_calibrate():
     # Fingers barely past the 0.002 floor, but the gripper camera sees nothing hanging: not held,
     # and that bite must not set a too-low threshold for the rest of the run.
     t = _check_task([EMPTY + 0.003], vision=False)
-    assert fold_node.FoldTask.holding(t) is False
+    assert FoldTask.holding(t) is False
     assert t.last_grasp_reason == "vision_empty" and not t.margin_calibrated
 
 
@@ -176,7 +181,7 @@ def test_fingers_close_again_before_the_reading():
     # The gripper eases its squeeze off after a stall, so the reading must follow a fresh close:
     # a pinch of carpet that stayed behind then reads as the empty close.
     t = _check_task([EMPTY + 0.0003], vision=False)
-    assert fold_node.FoldTask.holding(t) is False
+    assert FoldTask.holding(t) is False
     assert t.io.calls == ["close", "read"]
     assert t.last_grasp_reason == "empty" and t.vision_calls == 1 and not t.margin_calibrated
 
@@ -186,24 +191,24 @@ SLEEVE = EMPTY + 0.0006  # run 20261201-124400: a held sleeve, fingers barely ap
 
 def test_thin_sleeve_held_when_the_camera_sees_it():
     t = _check_task([SLEEVE], vision=True)
-    assert fold_node.FoldTask.holding(t, "1/7 sleeve") is True
+    assert FoldTask.holding(t, "1/7 sleeve") is True
     assert t.events[0][1]["decided_by"] == "camera"
     assert not t.margin_calibrated  # fingers did not register it: no threshold from this bite
 
 
 def test_no_gripper_camera_keeps_the_grasp():
-    assert fold_node.FoldTask.holding(_check_task([TEE], vision=None)) is True
+    assert FoldTask.holding(_check_task([TEE], vision=None)) is True
     t = _check_task([SLEEVE], vision=None)
-    assert fold_node.FoldTask.holding(t) is True  # fingers cannot rule out a thin sleeve
+    assert FoldTask.holding(t) is True  # fingers cannot rule out a thin sleeve
     assert t.events[0][1]["decided_by"] == "unchecked"
 
 
 def test_vision_log_mode_records_but_does_not_decide():
     t = _check_task([TEE], vision=False, vision_mode="log")
-    assert fold_node.FoldTask.holding(t) is True
+    assert FoldTask.holding(t) is True
     assert t.events[0][1]["vision"] is False
     t = _check_task([SLEEVE], vision=True, vision_mode="log")
-    assert fold_node.FoldTask.holding(t) is False and t.events[0][1]["vision"] is True
+    assert FoldTask.holding(t) is False and t.events[0][1]["vision"] is True
 
 
 class TimedLift(Lift):
@@ -244,7 +249,7 @@ def test_low_look_stops_on_contact_and_still_aims_the_head():
     io.look_lift, io.look_yaw = 0.20, 1.57
     io.aim_head(0.0, -1.59, -1.19)
     assert lift.q == pytest.approx(0.29)  # stopped at 0.27, backed off 2 cm
-    assert lift.speeds[lift.goals.index(pytest.approx(0.20))] == [pytest.approx(fold_node.StretchIO.DROP_SPEED)]
+    assert lift.speeds[lift.goals.index(pytest.approx(0.20))] == [pytest.approx(StretchIO.DROP_SPEED)]
     assert ["joint_head_pan", "joint_head_tilt"] in lift.names  # head aimed in its own goal
 
 
@@ -264,7 +269,7 @@ def test_stale_arm_contact_is_resent():
 def test_real_arm_contact_raises():
     lift = Lift(q=0.5)
     io = _io(lift, [(False, 6, 100, "wrist_extension contact detected.", 2.5)])
-    with pytest.raises(fold_node.Contact):
+    with pytest.raises(Contact):
         io.send({"wrist_extension": 0.3}, settle=False)
     assert "contact_retry" not in io.events
 
@@ -304,12 +309,12 @@ def test_retract_stopped_near_the_end_counts_as_stowed():
 
 def test_retract_stopped_far_out_still_raises():
     io = _arm_io(Arm(stop=0.20))
-    with pytest.raises(fold_node.Contact):
+    with pytest.raises(Contact):
         io.send({"wrist_extension": 0.0, "joint_wrist_pitch": -1.57})
 
 
 def _look_io(q0):
-    io = object.__new__(fold_node.StretchIO)
+    io = object.__new__(StretchIO)
     io.q = {"joint_lift": q0}
     io.lifts = []
     io.joint = lambda name: io.q.get(name, 0.0)
@@ -355,7 +360,7 @@ def test_raise_to_the_top_goes_in_chunks_under_the_driver_timeout():
     io._raise_clear(0.98)
     steps = np.diff([0.10] + io.lifts)
     assert io.lifts[-1] == 0.98 and len(io.lifts) == 3
-    assert max(steps) <= fold_node.StretchIO.LIFT_CHUNK + 1e-9
+    assert max(steps) <= StretchIO.LIFT_CHUNK + 1e-9
     io = _look_io(0.80)  # a short raise is still one goal
     io._raise_clear(0.98)
     assert io.lifts == [0.98]
@@ -383,12 +388,12 @@ def test_base_drives_faster_only_with_the_arm_in():
 
 def test_floor_wrist_turns_without_the_trip_to_the_top():
     io = _look_io(0.19)
-    io.clear_lift, io.table_z, io.pitch = 0.20, 0.0, fold_node.PITCH_DOWN
-    io.q["joint_wrist_pitch"] = fold_node.PITCH_DOWN
+    io.clear_lift, io.table_z, io.pitch = 0.20, 0.0, PITCH_DOWN
+    io.q["joint_wrist_pitch"] = PITCH_DOWN
     io.grasp_point = lambda: np.array([0.0, -0.5, io.q["joint_lift"] - 0.13])
     io.lower_to = lambda z, **kw: io.send({"joint_lift": z + 0.13})
     io.turn_wrist = lambda p: (io.q.update({"joint_wrist_pitch": p}), setattr(io, "pitch", p))
     io.set_pitch(-1.05)  # forward: turns where it is (6 cm up)
     assert io.lifts == [] and io.pitch == -1.05
-    io.set_pitch(fold_node.PITCH_DOWN)  # back down: only up to TURN_DOWN_Z, not the top
+    io.set_pitch(PITCH_DOWN)  # back down: only up to TURN_DOWN_Z, not the top
     assert io.lifts == [pytest.approx(io.TURN_DOWN_Z + 0.13)] and max(io.lifts) < 0.5
