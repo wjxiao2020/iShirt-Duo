@@ -1,0 +1,4 @@
+{"t": 0.01, "kind": "run_start"}
+{"t": 0.26, "kind": "bt", "node": "PositionMode", "phase": "start"}
+{"t": 10.269, "kind": "bt", "node": "PositionMode", "phase": "end", "result": "FAILURE", "error": "MotionError: timed out after 10 s waiting for the driver"}
+{"t": 10.464, "kind": "run_end", "status": "FAILURE", "steps_planned": 0, "pick_places": 0, "folds_done": 0, "grasp_failures": [], "observed_iou_last": null, "gripper_empty": null, "table_z_used": 0.0, "table_measured": null}
