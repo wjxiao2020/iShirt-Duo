@@ -156,7 +156,8 @@ class Base:
 
 def _task():
     io = Base()
-    io._raise_clear = lambda: None
+    io.raised = []
+    io._raise_clear = lambda z=0.98: io.raised.append(z)
     io.send = lambda joints, **kw: io.calls.append(("send", tuple(joints)))
     io.base_footprint = lambda: None  # no URDF: base_half_width / base_turn_radius parameters
     t = object.__new__(fold_node.FoldTask)
@@ -212,6 +213,17 @@ def test_collar_first_checks():
     assert "hem is not nearer" in fold_node.shirt_problems(L, collar_first=False)[0]
     flat = dict(L, hem_right=L["hem_left"] + [0.01, 0])  # collapsed hem (run 133209)
     assert "hem 1 cm wide" in fold_node.shirt_problems(flat, collar_first=True)[0]
+
+
+def test_reposition_on_the_floor_lifts_only_to_clear_lift_not_the_top():
+    t, io = _task()
+    io.clear_lift = 0.35  # set by the floor looks (base_clear_lift)
+    assert t.reposition() is True
+    assert io.raised and max(io.raised) == pytest.approx(0.35)
+    t, io = _task()
+    io.clear_lift = None  # a table: the top of the mast, as before
+    assert t.reposition() is True
+    assert io.raised[0] == pytest.approx(0.98)
 
 
 def test_reposition_keeps_clear_of_a_sleeve_that_did_not_fold():

@@ -2073,7 +2073,10 @@ class FoldTask:
         headings = sp.get("headings", [sp["pose"][2]])
         self.log.info(f"reposition ({sp.get('kind', 'side')}): to ({sp['pose'][0]:+.2f}, {sp['pose'][1]:+.2f}) heading "
                       f"{math.degrees(sp['pose'][2]):+.0f} deg via " + ", ".join(f"({x:+.2f}, {y:+.2f})" for x, y in route))
-        io._raise_clear()
+        # On the floor the arm only needs to clear the base (clear_lift, ~0.35), not the top of the
+        # mast: the trip to 0.98 and back cost ~11 s per move (run 20261207-155437).
+        clear = getattr(io, "clear_lift", None)
+        io._raise_clear(0.98 if clear is None else clear)
         io.send({"wrist_extension": 0.0, "joint_wrist_pitch": PITCH_DOWN, "joint_wrist_yaw": 0.0})
         io.move_base_to_x(route[0][0])
         legs = [np.asarray(p, float) for p in [*route[1:], sp["pose"][:2]]]

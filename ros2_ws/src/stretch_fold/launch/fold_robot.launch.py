@@ -80,7 +80,9 @@ ARGS = {
     # gripper_pos: lift grasp_check_lift after the pinch and check (grasp_vision below); a miss lets go,
     # re-perceives and retries. "none" never noticed an empty pinch (run 20261202-111505, first sleeve);
     # "record" checks and logs but folds anyway.
-    "grasp_check": "gripper_pos",
+    # none (default): no empty-gripper frame before the grasp and no lift-and-check after it (~8 s a
+    # grasp); the look before each grasp still moves it onto the cloth / flap (off_cloth, off_flap).
+    "grasp_check": "none",
     # Grasp check after closing at the surface, lifting grasp_check_lift and closing again:
     #  - grasp_vision:=require: held if the gripper camera sees cloth hiding the surface under the
     #    fingers, compared with an empty-gripper frame taken at the same height just before the grasp;
@@ -90,7 +92,7 @@ ARGS = {
     "pinch_calibration": "true",
     "grasp_held_margin": "0.005",
     "grasp_check_lift": "0.10",  # 5 cm left the fingertips too close to the floor for the camera
-    "grasp_vision": "require",
+    "grasp_vision": "none",  # require: the gripper camera decides (with grasp_check:=gripper_pos)
     "gripper_camera": "true",  # start the D405 here (unless grasp_vision:=none); false if you run it yourself
     # Low surfaces (the floor): step the retracted arm down until it stops and never command the lift
     # below that. A bin at the foot of the mast or thick carpet stops it above where the URDF puts the
