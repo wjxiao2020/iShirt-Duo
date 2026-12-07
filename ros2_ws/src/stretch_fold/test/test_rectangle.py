@@ -207,3 +207,26 @@ def test_centre_on_moves_a_model_that_is_far_off_onto_the_seen_cloth():
     d = t.centre_on(seen, "test")
     assert d == pytest.approx([0.0, -0.20], abs=0.02)
     assert G.iou(G.raster(t._cloud(), T.GX, T.GY, T.RES), seen) > 0.8
+
+
+def test_bottom_route_runs_its_last_leg_along_a_tilted_hem_at_the_standoff():
+    """Run 20261207-164208: the shirt lay 5 degrees off square. The second turn point sat at the
+    stance's y, so the last leg (driven along the stance heading) ran 6 cm closer to the hem than the
+    standoff, and the clearance check, which measured the diagonal, refused it by 1 cm."""
+    pts, _ = shirt_pts()
+    _, folds = G.plan_rectangle(landmarks())
+    a = np.radians(5.0)
+    R = np.array([[np.cos(a), -np.sin(a)], [np.sin(a), np.cos(a)]])
+    cloud = (G.apply_folds(pts, folds[:2]) - [0.0, COLLAR_Y]) @ R.T + [0.0, COLLAR_Y - 0.10]  # 3 cm more room: the tilt brings a shoulder toward the robot
+    v = R @ np.array([0.0, 1.0])
+    sp = G.bottom_stance(cloud, v, 0.26, base_xy=(0.0, 0.0), turn_clear=0.42)
+    (x1, y1), (x2, y2) = sp["route"]
+    px, py, yaw = sp["pose"]
+    h = np.array([np.cos(yaw), np.sin(yaw)])
+    leg = np.array([px - x2, py - y2])
+    assert abs(leg[0] * h[1] - leg[1] * h[0]) < 1e-9  # the last leg runs along the stance heading
+    assert G.route_problems(cloud, (0.0, 0.0), sp["route"], (px, py), 0.18, 0.42, 0.08) == []
+    # Every point of the driven last leg stays the standoff off the hem.
+    for s in np.linspace(0, 1, 21):
+        p = np.array([x2, y2]) + s * leg
+        assert float(np.min((cloud - p) @ (R @ np.array([0.0, 1.0])))) == pytest.approx(0.26, abs=1e-6)

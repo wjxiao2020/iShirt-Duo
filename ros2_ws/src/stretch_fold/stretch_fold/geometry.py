@@ -368,8 +368,17 @@ def bottom_stance(cloud, v, standoff, base_xy=(0.0, 0.0), turn_clear=0.42, max_f
     if abs(h[0]) < 0.5:
         raise ValueError(f"shirt axis {np.round(a, 2)} too far from the plan-frame y axis to drive around its hem")
     bx, by = (float(c) for c in base_xy[:2])
+
+    def corner(x):
+        # The second turn point on the stance's own drive line (through the pose along h), where
+        # it crosses x: the base drives the last leg along h, parallel to the hem at the standoff.
+        # At (x, pose y) instead, a shirt lying 5 degrees off square put that leg 6 cm closer to
+        # the shirt than the standoff (run 20261207-164208, 0.71 m leg).
+        return pose_xy + ((x - pose_xy[0]) / h[0]) * h
+
     # Around either end of the shirt; shortest first (the caller takes the first clear one).
-    routes = sorted((abs(x - bx) + abs(pose_xy[1] - by) + abs(pose_xy[0] - x), [(x, by), (x, float(pose_xy[1]))])
+    routes = sorted((abs(x - bx) + abs(float(corner(x)[1]) - by) + float(np.linalg.norm(pose_xy - corner(x))),
+                     [(x, by), (x, float(corner(x)[1]))])
                     for x in (float(cloud[:, 0].max()) + turn_clear, float(cloud[:, 0].min()) - turn_clear))
     travel, route = routes[0]
     down = float(np.arctan2(np.sign(pose_xy[1] - by) or -1.0, 0.0))  # driving from the collar line to the hem line
