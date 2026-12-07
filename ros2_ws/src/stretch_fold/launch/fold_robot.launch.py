@@ -75,7 +75,7 @@ ARGS = {
     "cloth": "shirt",  # "shirt" | "towel" (square towel, folded into quarters)
     "segment": "table_depth",  # depth-gated colour-vs-table (pale cloth, small tables) | "saturation"
     "use_fixer": "false",
-    "traj": "smooth",  # carry: "smooth" (up over the fold line, diagonal down onto the goal) | "flat" | "gfold"
+    "traj": "path",  # carry: "path" (smooth, sent as multi-point goals: no stop between moves) | "smooth" | "flat" | "gfold"
     "height_ratio": "1.0",
     # gripper_pos: lift grasp_check_lift after the pinch and check (grasp_vision below); a miss lets go,
     # re-perceives and retries. "none" never noticed an empty pinch (run 20261202-111505, first sleeve);

@@ -531,15 +531,17 @@ class StretchIO:
         return np.array([t[0], t[1], math.atan2(R[1, 0], R[0, 0])])
 
     # ---- primitives
-    def gripper(self, closed: bool):
+    def gripper(self, closed: bool, settle=True):
+        """settle=False: trust the driver's result (it waits for the fingers) instead of also
+        waiting for three still joint-state readings (~0.3 s or more each way)."""
         if closed:
-            self.send({self.grip_joint: self.grip_closed}, duration=0.8)
+            self.send({self.grip_joint: self.grip_closed}, duration=0.8, settle=settle)
             return
         # Opening right after a hard squeeze sometimes stalls on the real gripper with a 0.8 s goal
         # (timeout, fingers stay shut); a slower goal opens it. Retry once before failing.
         for attempt in range(2):
             try:
-                self.send({self.grip_joint: self.grip_open}, duration=1.5 if attempt == 0 else 3.0)
+                self.send({self.grip_joint: self.grip_open}, duration=1.5 if attempt == 0 else 3.0, settle=settle)
                 return
             except MotionError as e:
                 if "error_code=-4" not in str(e) or attempt == 1:
@@ -771,6 +773,88 @@ class StretchIO:
                 self.ev("glide_timeout", joints=joints)
             self.wait_settled(targets={k: v for k, v in joints.items() if k != "translate_mobile_base"},
                               base_goal=np.array([bx + dx * math.cos(yaw), by + dx * math.sin(yaw)]) if dx else None)
+
+    PATH_MIN_SPEED = 0.02  # m/s for a joint that barely moves in a path point (0 would stall it)
+    PATH_MIN_S = 0.5  # s: shortest path point
+
+    def path_plan(self, pts):
+        """Grasp-centre waypoints [(plan-frame xyz, speed m/s)] -> the points of one multi-point
+        position-mode goal: [(joints, speed, seconds)], joints absolute except translate_mobile_base
+        (the driver takes it relative to where the base is when that point starts). Each straight
+        segment is split so a point stays under GLIDE_MAX_S (the driver's 10 s limit is per point)
+        and BASE_CHUNK; every joint's speed is its share of the segment, so they finish together.
+        The base drives along its heading: call hold_heading first."""
+        lo, hi = self.lift_lo(), self.lift_range[1]
+        e_prev, l_prev, x_prev = self.joint("wrist_extension"), self.joint("joint_lift"), 0.0
+        segs = []
+        for p, v in pts:
+            p = np.asarray(p, float)
+            dx, ext, lift = self.ik(p)  # dx: base move from where the base is now
+            if not (-0.01 <= ext <= self.ext_max + 0.01) or not (lo - 0.01 <= lift <= hi + 0.01):
+                raise Unreachable(f"path point {np.round(p, 3)} needs extension {ext:.3f} / lift {lift:.3f}"
+                                  f" at wrist pitch {self.pitch:.2f}")
+            ext, lift = float(np.clip(ext, self.ARM_MIN, self.ext_max)), float(np.clip(lift, lo, hi))
+            segs.append((np.array([dx - x_prev, ext - e_prev, lift - l_prev]), ext, lift, v))
+            e_prev, l_prev, x_prev = ext, lift, dx
+        base = any(abs(d[0]) > 0.002 for d, *_ in segs)
+        vb = self.base_speed()
+        out = []
+        for d, ext, lift, v in segs:
+            dist = float(np.linalg.norm(d if base else d[1:]))
+            if dist < 0.001:
+                continue
+            n = max(1, int(math.ceil(dist / v / self.GLIDE_MAX_S)), int(math.ceil(abs(d[0]) / self.BASE_CHUNK)) if base else 1)
+            sec = max(dist / v / n, abs(d[0]) / n / vb if base else 0.0, self.PATH_MIN_S)
+            e1, l1 = ext - d[1], lift - d[2]
+            for i in range(1, n + 1):
+                joints = {"wrist_extension": e1 + i * d[1] / n, "joint_lift": l1 + i * d[2] / n}
+                speed = {"wrist_extension": abs(d[1]) / n / sec, "joint_lift": abs(d[2]) / n / sec}
+                if base:
+                    joints["translate_mobile_base"], speed["translate_mobile_base"] = d[0] / n, abs(d[0]) / n / sec
+                speed = {k: float(max(sp, self.PATH_MIN_SPEED)) for k, sp in speed.items()}
+                out.append(({k: float(q) for k, q in joints.items()}, speed, sec))
+        return out
+
+    def send_path(self, plan):
+        """One FollowJointTrajectory goal through every point of `plan` (path_plan). stretch_driver
+        in position mode moves to each point and starts the next as soon as it is reached, inside
+        the driver: no result round trip, no settle wait between points. Raises like send()."""
+        if not plan:
+            return
+        if not self.fjt.wait_for_server(timeout_sec=120.0):
+            raise MotionError("follow_joint_trajectory server not available")
+        names = list(plan[0][0])
+        goal = FollowJointTrajectory.Goal()
+        goal.trajectory.joint_names = names
+        t = 0.0
+        for joints, speed, sec in plan:
+            t += sec
+            goal.trajectory.points.append(JointTrajectoryPoint(
+                positions=[float(joints[k]) for k in names], velocities=[float(speed[k]) for k in names],
+                time_from_start=DurationMsg(sec=int(t), nanosec=int((t % 1) * 1e9))))
+        q0 = {j: self._joint_now(j) for j in self.CONTACT_RETRY_JOINTS if j in names}
+        for attempt in range(2):
+            ok, status, code, err, dt = self._execute(goal)
+            self.ev("cmd_path", joints=names, points=[j for j, _, _ in plan], planned_s=round(t, 2),
+                    status=status, error_code=code, dt=dt)
+            cj = None if ok else contact_joint(code, err)
+            if ok or q0.get(cj) is None or attempt:
+                break
+            q1 = self._joint_now(cj)
+            if not (dt < self.STALE_CONTACT_S and q1 is not None and abs(q1 - q0[cj]) < 0.002):
+                break
+            self.log.warn(f"{cj} path failed on a stale contact flag after {dt:.2f} s; re-sending")
+            self.ev("contact_retry", joints=names, joint=cj, attempt=1, path=True)
+            time.sleep(0.25)
+        if not ok:
+            msg = f"path goal ended status={status} error_code={code} '{err}' for {names}"
+            if cj:
+                raise Contact(msg, cj)
+            raise MotionError(msg)
+
+    def follow(self, pts):
+        """Move the grasp centre through [(xyz, speed)] in one goal (path_plan, send_path)."""
+        self.send_path(self.path_plan(pts))
 
     SLOW_ZONE = 0.03  # m: a guarded descent (allow_contact) covers its last few cm slowly ...
     SLOW_SPEED = 0.02  # m/s: ... so the driver's contact detection stops the lift before it presses hard
@@ -2416,6 +2500,8 @@ class FoldTask:
                 io.turn_wrist(place_pitch)
             io.move_to(p, **kw)
 
+        if self.traj == "path" and pitch == place_pitch and self.grasp_check == "none":
+            return self._pick_place_path(label, kind, grasp_xy, target_xy, goal, pitch, z_grasp, place_z, hover)
         io.set_pitch(pitch)
         io.hold_heading()
         io.move_to(np.r_[grasp_xy, hover], tol=0.003)
@@ -2504,6 +2590,96 @@ class FoldTask:
             except Exception as e:  # noqa: BLE001
                 self.ev("release", step=label, error=str(e))
         io.lower_to(hover)
+        return True
+
+    APPROACH_SPEED = 0.12  # m/s: grasp-centre speed of path moves with nothing held
+    HOVER_TOL = 0.004  # m: a path that ends further than this from the hover point is corrected on TF
+
+    def _pick_place_path(self, label, kind, grasp_xy, target_xy, goal, pitch, z_grasp, place_z, hover):
+        """traj:=path. The same pick-place as traj:=smooth (approach at hover, guarded descent, the
+        G-fold rise over the fold line and the diagonal down onto the goal), sent as three
+        multi-point goals (StretchIO.follow) instead of ~20 single-joint goals each followed by
+        a settle wait: approach, descent, then carry + place. Run 20261207-161739 spent 95 s of
+        400 in the gaps between goals and 55 s waiting for joints to read still.
+
+        Closed-loop correction only where it pays: at hover, if the approach landed more than
+        HOVER_TOL off (the grasp is the precise end). Holding the wrist pitch for the whole step
+        (step_pitches), and no post-lift grasp check (grasp_check:=none): either one needs the
+        stop-and-look pick_place."""
+        io = self.io
+        io.set_pitch(pitch)
+        io.hold_heading()
+        hp = np.r_[grasp_xy, hover]
+        gp = io.grasp_point()
+        # Up first, then across; across, then down: the gripper never drops toward the cloth off target.
+        via = np.r_[gp[:2], hover] if hover > gp[2] else np.r_[grasp_xy, gp[2]]
+        try:
+            io.follow([(via, self.APPROACH_SPEED), (hp, self.APPROACH_SPEED)])
+        except MotionError as e:
+            if isinstance(e, Contact) or "error_code=-4" not in str(e):
+                raise
+            self.log.warn(f"{label}: approach timed out (base stalled?); correcting from where it stopped")
+            self.ev("path_timeout", step=label, phase="approach")
+        err = float(np.linalg.norm(hp - io.grasp_point()))
+        if err > self.HOVER_TOL:
+            self.ev("path_correct", step=label, phase="hover", err_cm=round(100 * err, 2))
+            io.move_to(hp, tol=0.003, max_corrections=2)
+        self.vision_reference(label, z_grasp)
+        descent = "reached"
+        try:
+            io.follow([(np.r_[grasp_xy, z_grasp + io.SLOW_ZONE], self.APPROACH_SPEED),
+                       (np.r_[grasp_xy, z_grasp], io.SLOW_SPEED)])
+        except Contact as c:
+            if c.joint != "joint_lift":
+                raise
+            descent = "contact"  # the fingertips are on the surface: as low as the pinch goes
+            self.ev("touchdown_contact", target_z=z_grasp, z=float(io.grasp_point()[2]), lift=io.joint("joint_lift"))
+        gc, b = io.grasp_point(), io.base_xy_yaw()
+        self.ev("at_grasp", step=label, planned=np.r_[grasp_xy, z_grasp], measured=gc, base=b, descent=descent)
+        self.log.info(f"{label}: at grasp, error {100*np.linalg.norm(gc[:2]-grasp_xy):.1f} cm xy / {100*(gc[2]-z_grasp):+.1f} cm z; "
+                      f"base ({b[0]:.3f},{b[1]:.3f},{b[2]:.3f})")
+        io.gripper(True, settle=False)
+        self.record_gripper_frame(label, "closed")
+        self.executed.append({"label": label, "kind": kind, "grasp": grasp_xy.tolist(), "target": target_xy.tolist(),
+                              "t": round(time.time() - self.t0, 1)})
+        try:
+            ratio = self.lay_height_ratio if self.collar_first else self.height_ratio
+            peak = max(float(gc[2]), place_z + 0.02, place_z + ratio * 0.5 * float(np.linalg.norm(goal - grasp_xy)))
+            pts = []
+            if self.collar_first:
+                pts.append((np.r_[grasp_xy, max(float(gc[2]), z_grasp + self.pickup_lift)], io.CARRY_SPEED))
+            pts += [(np.r_[grasp_xy + 0.5 * (goal - grasp_xy), peak], io.CARRY_SPEED),
+                    (np.r_[goal, place_z + io.SLOW_ZONE], io.CARRY_SPEED),
+                    (np.r_[goal, place_z], io.SLOW_SPEED)]
+            try:
+                io.follow(pts)
+            except Contact as c:
+                # The lift stopping on the stack in the last few cm is the place.
+                if c.joint != "joint_lift" or float(io.grasp_point()[2]) > place_z + io.SLOW_ZONE + 0.01:
+                    raise
+                self.ev("touchdown_contact", target_z=place_z, z=float(io.grasp_point()[2]), lift=io.joint("joint_lift"))
+            except MotionError as e:
+                if "error_code=-4" not in str(e):
+                    raise
+                self.log.warn(f"{label}: carry timed out (base stalled?); finishing it closed-loop")
+                self.ev("path_timeout", step=label, phase="carry")
+                io.move_to(np.r_[goal, place_z + 0.01], order="auto", tol=0.015, max_corrections=1)
+                io.lower_to(place_z, allow_contact=True)
+        except Exception:
+            try:  # put the cloth down where the gripper is before letting go
+                io.lower_to(place_z, allow_contact=True)
+            except Exception as e:  # noqa: BLE001
+                self.log.warn(f"{label}: could not lower before releasing: {e}")
+            raise
+        finally:
+            io.gripper(False, settle=False)
+            try:
+                gp = io.grasp_point()
+                self.ev("release", step=label, at=gp, goal_err_cm=round(100 * float(np.linalg.norm(gp[:2] - goal)), 2))
+            except Exception as e:  # noqa: BLE001
+                self.ev("release", step=label, error=str(e))
+        gp = io.grasp_point()
+        io.follow([(np.r_[gp[:2], hover], self.APPROACH_SPEED)])
         return True
 
     def _signed_dist(self, mask):
