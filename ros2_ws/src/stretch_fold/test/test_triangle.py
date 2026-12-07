@@ -131,34 +131,38 @@ class Base:
     def __init__(self, slip=0.0, gyro=None):
         self.x = self.y = self.yaw = 0.0
         self.oyaw = 0.0  # odometry's heading: counts the commanded turn, slip included
+        self.ox = self.oy = 0.0  # odometry's position: integrated along its own heading, as on the robot
         self.slip, self.gyro = slip, gyro  # gyro: None (no IMU) or the gyro's scale (1.0 = rad)
         self.imu_sign, self.imu_on = None, gyro is not None
         self.calls, self.anchored = [], None
 
     def base_xy_yaw(self):
         if self.anchored is None:
-            return np.array([self.x, self.y, self.oyaw])
-        return np.r_[G.to_frame(np.array([[self.x, self.y]]), self.anchored)[0], self.oyaw - self.anchored[2]]
+            return np.array([self.ox, self.oy, self.oyaw])
+        return np.r_[G.to_frame(np.array([[self.ox, self.oy]]), self.anchored)[0], self.oyaw - self.anchored[2]]
 
     def imu_yaw(self):
         return None if not self.imu_on else self.gyro * self.yaw
 
     def move_base_to_x(self, x):
         self.calls.append(("to_x", x))
-        self.x = x
+        self.move_base_by((x - self.base_xy_yaw()[0]) / np.cos(self.oyaw - (self.anchored or (0, 0, 0))[2]), log=False)
 
     def rotate_base(self, a):
         self.calls.append(("rotate", a))
         self.yaw += a * (1.0 - self.slip)
         self.oyaw += a
 
-    def move_base_by(self, d, hold=True):
-        self.calls.append(("by", d, hold))
+    def move_base_by(self, d, hold=True, log=True):
+        if log:
+            self.calls.append(("by", d, hold))
         self.x += d * np.cos(self.yaw)
         self.y += d * np.sin(self.yaw)
+        self.ox += d * np.cos(self.oyaw)
+        self.oy += d * np.sin(self.oyaw)
 
     def reanchor(self):
-        self.anchored = (self.x, self.y, self.oyaw)
+        self.anchored = (self.ox, self.oy, self.oyaw)
 
 
 def _task(slip=0.0, gyro=None):
@@ -196,7 +200,7 @@ def test_reposition_backs_up_turns_and_drives_alongside():
     before = G.apply_folds(t.flat_pts, [t.folds[i] for i in t.folds_done])
     assert t.reposition() is True
     kinds = [c[0] for c in io.calls if c[0] != "send"]
-    assert kinds[:2] == ["to_x", "rotate"] and kinds[2] == "by"
+    assert kinds[:2] == ["by", "rotate"] and kinds[2] == "by"  # back along the heading, turn, drive
     assert io.calls[[c[0] for c in io.calls].index("rotate")][1] == pytest.approx(np.pi / 2)
     assert (io.x, io.y) == pytest.approx(t.side["pose"][:2], abs=1e-6)
     # The model now lives in the new frame: the shirt is on the arm side, 0.25 m out and more.
@@ -509,3 +513,17 @@ def test_a_shirt_past_reach_with_cloth_in_the_way_stops():
     t.flat_pts = np.vstack([t.flat_pts, [[0.0, -near]]])  # cloth left where the shirt's edge was: on the way
     assert t.approach_shirt() is False
     assert not [c for c in io.calls if c[0] in ("to_x", "rotate", "by")]
+
+
+def test_reposition_hands_the_model_over_at_the_real_position_when_odometry_drifts():
+    # Run 20261207-165716: the gyro turns were right, but odometry integrated its position along its
+    # own heading (11-17 degrees off after the turns) and put the base 28 cm off after a 1.4 m leg.
+    t, io = _task(slip=0.08, gyro=1.0)
+    t.far_stance = "bottom"
+    t.bottom_route = "auto"
+    t._hem_check = lambda sp, goal, yaw: None
+    t.side = t.away_stance(t._cloud())
+    assert t.reposition() is True
+    rp = t.side["reanchor_pose"]
+    assert rp[:2] == pytest.approx([io.x, io.y], abs=0.01)  # the real position, not odometry's
+    assert np.hypot(io.ox - io.x, io.oy - io.y) > 0.05  # odometry really did drift here
