@@ -2348,7 +2348,8 @@ class FoldTask:
         the model up with the cloth, and drive along so the base's side ends base_cloth_clearance
         from the hem (the drive and turns on carpet slip: run 20261202-133907 stood ~13 cm too far
         out). Re-anchors the plan frame here. Returns the last leg's (goal, heading) in the new
-        frame, or None to keep the plan (shirt not on the arm side, nothing seen)."""
+        frame (moved with it even when the look finds too little cloth), or None when the shirt is not
+        on the arm side (nothing re-anchored)."""
         io = self.io
         b = self.dr_pose()
         arm = np.array([math.sin(b[2]), -math.cos(b[2])])  # the base's -y (arm side), plan frame
@@ -2359,9 +2360,11 @@ class FoldTask:
         self.heading_reset()
         self.dr_reset()
         self.transform_model(lambda xy: G.to_frame(xy, b))
+        # The plan frame moved here: the last leg goes with it even if the look below finds nothing.
+        keep = G.to_frame(np.atleast_2d(np.asarray(goal, float)[:2]), b)[0], yaw - b[2]
         obs = self.observe(purpose="reposition_check")
         if obs is None or not obs.any():
-            return None
+            return keep
         # From here the shirt is mostly behind the base and the head camera sees only its hem end,
         # so measure the hem directly (nearest seen cloth along the heading, within 0.3 m of the
         # model, robust to specks) and leave the model to the full look after the last turn.
@@ -2372,7 +2375,7 @@ class FoldTask:
             seen = seen[dist < 0.30]
         if len(seen) < 30:
             self.log.warn("reposition: hem check saw too little cloth; keeping the planned stance")
-            return None
+            return keep
         near = float(np.percentile(seen[:, 0], 98))  # the hem: the cloth nearest along the heading (the shirt is behind)
         # 2 cm over the standoff: the move on to the shirt's side (Reposition2) first drives along this line.
         d = float(np.clip(near + sp.get("standoff", self.side_standoff_min()) + 0.02, -0.40, 0.30))
@@ -2486,39 +2489,125 @@ class FoldTask:
             self.dr_drive(d, hold=True)
         legs = [np.asarray(p, float) for p in [*route[1:], sp["pose"][:2]]]
         headings = list(headings)
+        wide = sp.get("kind") == "bottom" or bool(sp.get("long"))
+        sp["pose_now"] = [float(v) for v in sp["pose"]]  # the stance in the current plan frame (sp["pose"]: as planned)
         for i in range(len(legs)):
             yaw, goal = headings[i], legs[i]
             self.turn_to(yaw)  # the turn is open loop: check and correct the heading before driving
-            h = np.array([math.cos(yaw), math.sin(yaw)])
-            for _ in range(3):
-                b = self.dr_pose()
-                d = float((np.array(goal[:2]) - b[:2]) @ h)
-                if abs(d) < 0.005:
-                    break
-                self.dr_drive(d)
+            start = self.dr_pose()
+            self._drive_leg(goal, yaw)
             self.ev("reposition_leg", goal=list(goal[:2]), heading=yaw, base=self.dr_pose(), odom=io.base_xy_yaw())
             if sp.get("kind") == "bottom" and i == len(legs) - 2:
                 nxt = self._hem_check(sp, legs[-1], headings[-1])
                 if nxt is not None:
                     legs[-1], headings[-1] = nxt
-        # The model goes into the new frame at the base's real heading and dead-reckoned position.
-        b = self.dr_pose()
-        self.ev("reposition_reached", base=b, planned=sp["pose"], odom=io.base_xy_yaw(),
-                odom_yaw=float(io.base_xy_yaw()[2]))
-        sp["reanchor_pose"] = [float(v) for v in b]  # old plan frame -> new: G.to_frame(p, reanchor_pose)
-        io.reanchor()
-        self.transform_model(lambda xy: G.to_frame(xy, b))
+                    sp["pose_now"] = [float(legs[-1][0]), float(legs[-1][1]), float(headings[-1])]
+            elif i < len(legs) - 1 and np.linalg.norm(np.asarray(goal[:2]) - start[:2]) >= self.LOOK_LEG_MIN:
+                # A long leg ends a few degrees of heading off and 10-20 cm to the side (run
+                # 20261207-171307: 14 cm past the hem after a 1.25 m leg). Look at the shirt and move
+                # the rest of the route with it before going on.
+                rest = self._relocate(sp, list(zip(legs[i + 1:], headings[i + 1:])), "route", wide=True)
+                legs[i + 1:], headings[i + 1:] = [g for g, _ in rest], [h for _, h in rest]
+        # Arrived: measure the stance on the shirt and drive the rest of the way to it.
+        for attempt in range(self.STANCE_TRIES + 1):
+            self._relocate(sp, [], "reached" if attempt == 0 else "corrected", wide=wide and attempt == 0)
+            if attempt == self.STANCE_TRIES or not self._stance_fix(sp):
+                break
+        self.ev("reposition_reached", planned=sp["pose"], stance_now=sp["pose_now"], reanchors=sp.get("reanchors"),
+                odom=io.base_xy_yaw())
         sp["done"] = True
-        # Look again and line the model up with the cloth (odometry over ~1 m and a 90 degree turn).
-        self.last_obs = self.observe(purpose="reposition")
+        return True
+
+    LOOK_LEG_MIN = 0.5  # m: after a route leg this long, look at the shirt and correct the rest of the route
+    STANCE_TOL = 0.03  # m: arrive this close to the stance, measured on the shirt, or drive the rest
+    STANCE_TOL_YAW = math.radians(3.0)
+    STANCE_FIX_MAX = 0.35  # m: further off than this the look is not trusted to drive on
+    STANCE_TRIES = 2  # correction drives at most (each followed by another look)
+
+    def _drive_leg(self, goal, yaw):
+        """Drive along heading yaw until level with goal (dead-reckoned)."""
+        h = np.array([math.cos(yaw), math.sin(yaw)])
+        for _ in range(3):
+            b = self.dr_pose()
+            d = float((np.array(goal[:2]) - b[:2]) @ h)
+            if abs(d) < 0.005:
+                break
+            self.dr_drive(d)
+
+    @staticmethod
+    def _rigid_fit(a, b):
+        """Rigid 2D map (rotation + shift) taking points a onto b (least squares): (f(xy), dyaw)."""
+        a, b = np.asarray(a, float), np.asarray(b, float)
+        ca, cb = a.mean(0), b.mean(0)
+        H = (a - ca).T @ (b - cb)
+        th = math.atan2(H[0, 1] - H[1, 0], H[0, 0] + H[1, 1])
+        R = np.array([[math.cos(th), -math.sin(th)], [math.sin(th), math.cos(th)]])
+        return (lambda xy: (np.atleast_2d(np.asarray(xy, float)) - ca) @ R.T + cb), th
+
+    def _relocate(self, sp, rest, why, wide=False):
+        """Re-anchor the plan frame where the base is, look, and line the fold model up with the
+        shirt. The rest of the route [(goal xy, heading)] and the stance are tied to the
+        shirt, so they move with the model (sp["pose_now"]). Returns the rest in the new frame."""
+        io = self.io
+        b = self.dr_pose()
+        sp.setdefault("reanchors", []).append([float(v) for v in b])
+        sp["reanchor_pose"] = [float(v) for v in b]  # previous plan frame -> new: G.to_frame(p, reanchor_pose)
+        io.reanchor()
+        self.heading_reset()
+        self.dr_reset()
+        self.transform_model(lambda xy: G.to_frame(xy, b))
+        to = lambda xy: G.to_frame(np.atleast_2d(np.asarray(xy, float)), b)[0]
+        rest = [(to(g), h - b[2]) for g, h in rest]
+        sp["pose_now"] = [*to(sp["pose_now"][:2]), float(sp["pose_now"][2] - b[2])]
+        ref = np.array(list(self.landmarks.values()), float)
+        self.last_obs = obs = self.observe(purpose=f"reposition_{why}" if why != "reached" else "reposition")
         self.obs_folds = len(self.folds_done)
-        if sp.get("kind") == "bottom" or sp.get("long"):
-            # The long drive and two turns on carpet slip more than odometry sees: centre the model on
-            # the cloth first, then register with a wider turn search.
-            sp["centred"] = self.centre_on(self.last_obs, "reposition")
-            sp["registration"] = self.realign(self.last_obs, "reposition", max_rot_deg=15.0)
-        else:
-            sp["registration"] = self.realign(self.last_obs, "reposition")
+        if obs is None or not obs.any():
+            self.log.warn(f"reposition ({why}): no cloth in view; going on dead reckoning")
+            return rest
+        if wide:
+            # A long drive and turns on carpet slip more than the wheels see: centre the model on the
+            # cloth first, then register with a wider turn search.
+            sp["centred"] = self.centre_on(obs, f"reposition ({why})")
+        sp["registration"] = self.realign(obs, f"reposition ({why})", max_rot_deg=15.0 if wide else 8.0)
+        f, dyaw = self._rigid_fit(ref, np.array(list(self.landmarks.values()), float))
+        rest = [(f(g)[0], h + dyaw) for g, h in rest]
+        sp["pose_now"] = [*f(sp["pose_now"][:2])[0], float(sp["pose_now"][2] + dyaw)]
+        return rest
+
+    def _stance_fix(self, sp):
+        """After _relocate the base is at the plan frame's origin, heading 0, and sp["pose_now"] is the
+        stance measured on the shirt. Drive and turn onto it if it is off by more than STANCE_TOL /
+        STANCE_TOL_YAW. False when there is nothing (more) to do, or the correction is not safe."""
+        px, py, pyaw = (float(v) for v in sp["pose_now"])
+        off = math.hypot(px, py)
+        dyaw = (pyaw + math.pi) % (2 * math.pi) - math.pi
+        self.ev("stance_error", off_cm=round(100 * off, 1), along_cm=round(100 * px, 1), side_cm=round(100 * py, 1),
+                yaw_deg=round(math.degrees(dyaw), 1))
+        if off < self.STANCE_TOL and abs(dyaw) < self.STANCE_TOL_YAW:
+            self.log.info(f"reposition: at the stance ({100 * off:.1f} cm, {math.degrees(dyaw):+.1f} deg off, on the shirt)")
+            return False
+        if off > self.STANCE_FIX_MAX:
+            self.log.warn(f"reposition: the look puts the stance {100 * off:.0f} cm away; not driving on one look")
+            return False
+        if off >= self.STANCE_TOL:
+            problems = G.route_problems(self._cloud(), (0.0, 0.0), [], (px, py), self.base_half_width,
+                                        self.base_geom()[1] + self.cloth_margin(), self.cloth_margin())
+            if problems:
+                self.log.warn(f"reposition: stance {100 * off:.0f} cm off but cloth in the way ({'; '.join(problems)}); staying")
+                return False
+            self.log.info(f"reposition: stance {100 * px:+.0f} cm along, {100 * py:+.0f} cm to the side, "
+                          f"{math.degrees(dyaw):+.0f} deg off (on the shirt): driving onto it")
+            if abs(py) >= self.STANCE_TOL:
+                aim = math.atan2(py, px)
+                d = off
+                if abs(aim) > math.pi / 2:  # behind: back up to it instead of turning round
+                    aim, d = (aim + math.pi + math.pi) % (2 * math.pi) - math.pi, -off
+                self.turn_to(aim)
+                self.dr_drive(d)
+            else:
+                self.dr_drive(px)
+        self.turn_to(pyaw)
         return True
 
     def centre_on(self, obs, why):
