@@ -1990,15 +1990,20 @@ class FoldTask:
         ends = [self.io.ext_max - self.io.offs[pt][1] for pt in self.pitches if pt in self.io.offs]
         return {"max_far": max(ends) - 0.02 if ends else None, "min_standoff": self.side_standoff_min()}
 
-    def away_stance(self, cloud):
+    def away_stance(self, cloud, standoff=None):
         """The stance for the steps out of reach from the front (far_stance): the shirt's side
-        (G.side_stance) or beyond its hem (G.bottom_stance)."""
+        (G.side_stance) or beyond its hem (G.bottom_stance). standoff: base centre to the nearest
+        cloth (default side_standoff, at least side_standoff_min)."""
+        # A given standoff is kept: the caller checks reach for the steps themselves (stance_out_of_reach),
+        # not the whole shirt's far edge (max_far), which would shrink it straight back.
+        lim = self._side_limits() if standoff is None else {}
+        standoff = max(self.side_standoff, self.side_standoff_min()) if standoff is None else standoff
         if self.far_stance == "bottom":
             _, _, v, _, _ = G.shirt_axes(self.landmarks)
             bx = self.io.base_xy_yaw()[0]
-            sp = G.bottom_stance(cloud, v, max(self.side_standoff, self.side_standoff_min()),
+            sp = G.bottom_stance(cloud, v, standoff,
                                  base_xy=self.io.base_xy_yaw()[:2],
-                                 turn_clear=self.base_geom()[1] + self.base_cloth_clearance, **self._side_limits())
+                                 turn_clear=self.base_geom()[1] + self.base_cloth_clearance, **lim)
             if self.bottom_route in ("forward", "backward"):
                 # Only around that end (bottom_route): the room past the other may hold cables.
                 want = 1.0 if self.bottom_route == "forward" else -1.0
@@ -2007,7 +2012,7 @@ class FoldTask:
                 sp["turn"] = sp["route"][0]
             return sp
         _, u, _, _, _ = G.shirt_axes(self.landmarks)
-        return G.side_stance(cloud, u, max(self.side_standoff, self.side_standoff_min()), **self._side_limits())
+        return G.side_stance(cloud, u, standoff, **lim)
 
     def side_clearance(self, cloud):
         """Problems (list of str) with driving to self.side: cloth in the way of the drive along
@@ -2044,6 +2049,9 @@ class FoldTask:
             problems.append(f"standoff {sp.get('standoff', self.side_standoff):.2f} m too small for the base")
         return problems
 
+    STANDOFF_STEP = 0.02  # m: how much farther out each retry of a blocked stance stands
+    STANDOFF_MAX = 0.60  # m: never farther than this from the cloth
+
     def reposition(self):
         """Move from the front stance to the side stance (see G.side_stance): stow the arm, back
         along the current heading to the turn point, turn 90 degrees, drive along the new heading
@@ -2070,8 +2078,30 @@ class FoldTask:
             self.log.error(f"reposition: {e}")
             return False
         problems = self.side_clearance(cloud)
-        self.ev("reposition_start", pose=sp["pose"], turn=sp["turn"], problems=problems)
+        # Not enough room: stand farther out, STANDOFF_STEP at a time, while the steps this stance
+        # is for stay in reach (run 20261207-164208 stopped over 1 cm on its one try).
+        skipped = getattr(self, "skipped_steps", set())
+        todo = [k for k, st in enumerate(self.steps) if st.get("stance") == "side" and k not in skipped]
+        rejected, standoff = [], float(sp.get("standoff", self.side_standoff))
+        while problems:
+            rejected.append(f"standoff {standoff:.2f} m: " + "; ".join(problems))
+            standoff += self.STANDOFF_STEP
+            if standoff > self.STANDOFF_MAX + 1e-9:
+                break
+            try:
+                nxt = self.away_stance(cloud, standoff)
+            except ValueError:
+                break
+            far = self.stance_out_of_reach(nxt["pose"], todo)
+            if far:
+                rejected.append(f"standoff {standoff:.2f} m: {far} out of reach")
+                break
+            sp = self.side = nxt
+            problems = self.side_clearance(cloud)
+        self.ev("reposition_start", pose=sp["pose"], turn=sp["turn"], problems=problems,
+                standoff=float(sp.get("standoff", standoff)), rejected=rejected)
         if problems:
+            problems = rejected[-3:]
             where = "beyond the shirt's hem" if sp.get("kind") == "bottom" else "to the shirt's side"
             self.log.error(f"reposition: not enough room to move {where}: " + "; ".join(problems))
             return False

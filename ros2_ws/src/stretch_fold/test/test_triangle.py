@@ -409,3 +409,27 @@ def test_sim_eval_maps_side_frame_back_to_odom():
     pose = (-0.57, -0.79, 1.58)
     p = np.array([[0.1, -0.3], [-0.4, -0.9]])
     assert sim_eval.to_odom(G.to_frame(p, pose), pose) == pytest.approx(p)
+
+
+def test_a_blocked_stance_steps_out_while_its_steps_stay_in_reach():
+    # Run 20261207-164208 refused the move over 1 cm on its one try. Now it stands a little farther out.
+    t, io = _task()
+    t.skipped_steps = set()
+    t.realigned_folds = len(t.folds_done)
+    first = t.away_stance(t._cloud())["standoff"]
+    t.side_clearance = lambda cloud: [] if t.side["standoff"] >= first + 0.039 else ["cloth 0.07 m from the base's side"]
+    assert t.reposition() is True
+    assert t.side["standoff"] == pytest.approx(first + 0.04)
+
+
+def test_a_blocked_stance_does_not_step_out_past_its_steps_reach():
+    t, io = _task()
+    t.skipped_steps = set()
+    t.realigned_folds = len(t.folds_done)
+    t.side_clearance = lambda cloud: ["cloth in the way"]
+    seen = []
+    t.ev = lambda kind, **d: seen.append((kind, d))
+    assert t.reposition() is False
+    assert not [c for c in io.calls if c[0] in ("to_x", "rotate", "by")]
+    d = [d for k, d in seen if k == "reposition_start"][-1]
+    assert "out of reach" in d["rejected"][-1] and d["standoff"] < t.STANDOFF_MAX
