@@ -80,9 +80,10 @@ ARGS = {
     # gripper_pos: lift grasp_check_lift after the pinch and check (grasp_vision below); a miss lets go,
     # re-perceives and retries. "none" never noticed an empty pinch (run 20261202-111505, first sleeve);
     # "record" checks and logs but folds anyway.
-    # none (default): no empty-gripper frame before the grasp and no lift-and-check after it (~8 s a
-    # grasp); the look before each grasp still moves it onto the cloth / flap (off_cloth, off_flap).
-    "grasp_check": "none",
+    # gripper_pos is the default: the empty-gripper frame before the grasp and the lift-and-check after
+    # it cost ~8-10 s a grasp. none: skip both (faster); the look before each grasp still moves it onto
+    # the cloth / flap (off_cloth, off_flap), but an empty pinch goes unnoticed.
+    "grasp_check": "gripper_pos",
     # Grasp check after closing at the surface, lifting grasp_check_lift and closing again:
     #  - grasp_vision:=require: held if the gripper camera sees cloth hiding the surface under the
     #    fingers, compared with an empty-gripper frame taken at the same height just before the grasp;
@@ -92,7 +93,7 @@ ARGS = {
     "pinch_calibration": "true",
     "grasp_held_margin": "0.005",
     "grasp_check_lift": "0.10",  # 5 cm left the fingertips too close to the floor for the camera
-    "grasp_vision": "none",  # require: the gripper camera decides (with grasp_check:=gripper_pos)
+    "grasp_vision": "require",  # require: the gripper camera decides (with grasp_check:=gripper_pos) | log | none
     # At hover over each grasp the gripper camera finds the cloth's real edge: "correct" moves the
     # grasp to edge_inset in from it (the head camera's edge is good to ~2 cm) | "log" | "none"
     "edge_check": "correct",
