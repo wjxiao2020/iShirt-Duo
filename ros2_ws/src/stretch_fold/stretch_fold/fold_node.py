@@ -7,6 +7,7 @@ an executive (the behaviour tree below: sequence / retry / verify / abort), and 
 Interfaces used (identical on the real robot, `stretch_driver` in position mode):
   action  /stretch_controller/follow_joint_trajectory  (control_msgs/FollowJointTrajectory)
   service /switch_to_position_mode                       (std_srvs/Trigger)
+  topic   /mode, /is_homed, /is_runstopped               (driver state, checked before the first goal)
   topic   /stretch/joint_states                          (sensor_msgs/JointState)
   topic   /camera/color/image_raw + /camera/color/camera_info
   topic   /camera/depth/image_rect_raw + /camera/depth/camera_info   (table measurement)
@@ -54,7 +55,7 @@ from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from rclpy.time import Time
 from nav_msgs.msg import Odometry
 from sensor_msgs.msg import CameraInfo, Image, Imu, JointState
-from std_msgs.msg import String
+from std_msgs.msg import Bool, String
 from std_srvs.srv import Trigger
 from tf2_ros import Buffer, TransformListener
 from trajectory_msgs.msg import JointTrajectoryPoint
@@ -145,6 +146,16 @@ class StretchIO:
         self.ev = lambda kind, **d: None  # set by FoldTask to its run log
         node.create_subscription(JointState, p("joint_states_topic").value, self._on_js, 10, callback_group=cbg)
         node.create_subscription(Odometry, p("odom_topic").value, self._on_odom, 10, callback_group=cbg)
+        # stretch_driver's state flags (volatile, re-published every cycle): the run waits for them
+        # before its first goal (preflight) and a runstop stops it at the next goal.
+        self._mode, self._homed, self._runstopped = None, None, None
+        node.create_subscription(String, p("mode_topic").value, lambda m: setattr(self, "_mode", m.data), 1,
+                                 callback_group=cbg)
+        node.create_subscription(Bool, p("homed_topic").value, lambda m: setattr(self, "_homed", m.data), 1,
+                                 callback_group=cbg)
+        node.create_subscription(Bool, p("runstop_topic").value, lambda m: setattr(self, "_runstopped", m.data), 1,
+                                 callback_group=cbg)
+        self.driver_state_wait = p("driver_state_wait").value
         # Base gyro (stretch_driver's /imu_mobile_base): the heading for Reposition's turns (imu_yaw).
         self._imu_yaw, self._imu_t, self._imu_wall, self._gyro_bias = 0.0, None, 0.0, 0.0
         self.imu_sign = None  # +1 / -1 once a turn has matched odometry (FoldTask.check_imu_turn); None: unconfirmed
@@ -262,7 +273,36 @@ class StretchIO:
             raise MotionError("/switch_to_position_mode not available")
         r = self._wait(self.mode_srv.call_async(Trigger.Request()), 10.0)
         self.log.info(f"position mode: {r.success} {r.message}")
+        if not r.success:
+            raise MotionError(f"/switch_to_position_mode failed: {r.message}")
+        self.preflight()
         return True
+
+    def preflight(self):
+        """Refuse to start on a robot that is not homed, is runstopped, or did not reach position
+        mode. stretch_driver only warns about an unhomed robot (its goals then fail or move wrong),
+        and its mode service answers success even when the switch failed, so read /mode back.
+        A driver that publishes none of these (sim_driver) is let through with a warning."""
+        t0 = time.time()
+        while time.time() - t0 < self.driver_state_wait and (self._mode != "position" or self._homed is None
+                                                              or self._runstopped is None):
+            time.sleep(0.05)
+        state = {"mode": self._mode, "homed": self._homed, "runstopped": self._runstopped}
+        self.ev("driver_state", **state)
+        if all(v is None for v in state.values()):
+            self.log.warn(f"no driver state on /mode, /is_homed, /is_runstopped in {self.driver_state_wait:.0f} s "
+                          "(sim driver?): not checking homing or runstop")
+            return
+        if self._runstopped:
+            raise MotionError("the runstop is on: release it (the button on the robot's head) and start again")
+        if self._homed is False:
+            raise MotionError("the robot is not homed: run stretch_robot_home.py (or call /home_the_robot) first")
+        if self._mode is not None and self._mode != "position":
+            raise MotionError(f"stretch_driver is in {self._mode!r} mode, not position, after /switch_to_position_mode")
+
+    def check_runstop(self):
+        if self._runstopped:
+            raise MotionError("runstop pressed: release it and start the fold again")
 
     def joint(self, name):
         js = self._js
@@ -291,12 +331,15 @@ class StretchIO:
 
     def _execute(self, goal):
         """Send one goal and wait for its result: (ok, status, error_code, error_string, seconds)."""
+        self.check_runstop()
         gh = self._wait(self.fjt.send_goal_async(goal), 60.0)
         if not gh.accepted:
             raise MotionError(f"goal rejected: {dict(zip(goal.trajectory.joint_names, goal.trajectory.points[0].positions))}")
         t_send = time.time()
         res = self._wait(gh.get_result_async(), 300.0)
         status, code = int(res.status), int(res.result.error_code)
+        if status != GoalStatus.STATUS_SUCCEEDED:
+            self.check_runstop()  # a goal the runstop ended: stop here, no retries or corrections
         return (status == GoalStatus.STATUS_SUCCEEDED and code == 0, status, code, res.result.error_string,
                 round(time.time() - t_send, 2))
 
@@ -3064,6 +3107,10 @@ class FoldNode(Node):
         # wheels' slip on carpet) and falls back to odometry without one | "odom"
         dp("turn_heading", "imu")
         dp("imu_topic", "/imu_mobile_base")
+        dp("mode_topic", "/mode")
+        dp("homed_topic", "/is_homed")
+        dp("runstop_topic", "/is_runstopped")
+        dp("driver_state_wait", 3.0)  # s to wait for the driver's state flags before the first goal
         dp("image_topic", "/camera/color/image_raw")
         dp("camera_info_topic", "/camera/color/camera_info")
         dp("table_z", 0.74)  # used as-is only with table_source=param
