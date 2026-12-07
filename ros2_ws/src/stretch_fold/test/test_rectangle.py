@@ -118,17 +118,20 @@ def test_half_fold_moves_to_the_side_together_when_the_hem_is_out_of_reach():
 
 
 def test_real_clearance_refuses_a_collar_at_0_20():
-    """The old guidance (collar 0.20 m out) leaves 2 cm between the base's side (0.18) and the cloth."""
+    """A collar 0.20 m out leaves 2 cm between the base's side (0.18) and the cloth: under the
+    8 cm aimed for, but clear of it, so it drives on with a tight_clearance warning. Only a shirt
+    under the base's path stops the run."""
     t, io = _rect_task(ext_max=0.75)
     t.choose_stances()
-    errors = []
+    errors, seen = [], []
     t.log.error = lambda msg: errors.append(msg)
+    t.ev = lambda kind, **d: seen.append(kind)
     io.base_xy_yaw = lambda: (0.0, 0.0, 0.0)
     io.base_footprint = lambda: {"x_min": -0.29, "x_max": 0.06, "half_width": 0.18, "turn_radius": 0.34}
+    assert t.front_clearance_ok() is True and "tight_clearance" in seen
+    t.flat_pts = t.flat_pts + [0.0, 0.05]  # 5 cm toward the robot: 3 cm under the base
     assert t.front_clearance_ok() is False
-    assert "move the shirt 7 cm away from the robot" in errors[-1]
-    t.flat_pts = t.flat_pts + [0.0, -0.07]  # moved 7 cm away
-    assert t.front_clearance_ok() is True
+    assert "move the shirt 4 cm away from the robot" in errors[-1]
 
 
 # ---- far_stance:=bottom: steps out of reach from the front are folded from beyond the hem
