@@ -1113,6 +1113,7 @@ class FoldTask:
             raise ValueError(f"far_stance must be bottom or side, not {self.far_stance!r}")
         self._base_half_width_param = p("base_half_width")  # fallback without a URDF (base_geom)
         self.base_cloth_clearance, self.base_cloth_margin = p("base_cloth_clearance"), p("base_cloth_margin")
+        self.stance_gap = p("stance_gap")
         self.lay_height_ratio, self.pickup_lift = p("lay_height_ratio"), p("pickup_lift")
         self.side = None  # side stance (G.side_stance) for fold_style:=triangle / rectangle, set in plan()
         self.shirt_min_iou = p("shirt_min_iou")
@@ -2425,7 +2426,8 @@ class FoldTask:
         return True
 
     LOOK_LEG_MIN = 0.5  # m: after a route leg this long, look at the shirt and correct the rest of the route
-    STANCE_TOL = 0.03  # m: arrive this close to the stance, measured on the shirt, or drive the rest
+    STANCE_TOL = 0.03  # m: arrive this close to the stance along the shirt, measured on it, or drive the rest
+    STANCE_TOL_SIDE = 0.01  # m: ... and this close toward / away from the cloth (the gap to it, stance_gap)
     STANCE_TOL_YAW = math.radians(3.0)
     STANCE_FIX_MAX = 0.35  # m: further off than this the look is not trusted to drive on
     STANCE_TRIES = 2  # correction drives at most (each followed by another look)
@@ -2481,22 +2483,50 @@ class FoldTask:
         sp["pose_now"] = [*f(sp["pose_now"][:2])[0], float(sp["pose_now"][2] + dyaw)]
         return rest
 
+    GAP_MOVE_MAX = 0.15  # m: the most the seen gap may move a stance (more: the look is not trusted for it)
+
+    def _hold_gap(self, sp):
+        """Move sp["pose_now"] along its arm side (-y of the stance) so the gap between the base's
+        side and the nearest cloth seen in the last look is stance_gap. Only cloth level with the base
+        (within its turn radius along it) counts: that is what its side would touch."""
+        want = getattr(self, "stance_gap", None)
+        obs = self.last_obs
+        if want is None or obs is None or not obs.any():
+            return
+        px, py, pyaw = (float(v) for v in sp["pose_now"])
+        half, reach = self.base_geom()
+        q = G.to_frame(G.mask_points(obs, *self.grid), (px, py, pyaw))
+        beside = q[(np.abs(q[:, 0]) <= reach) & (q[:, 1] < 0)]
+        if len(beside) < 10:
+            return
+        gap = float(np.percentile(-beside[:, 1], 1)) - half  # robust to a few specks
+        move = float(np.clip(gap - want, -self.GAP_MOVE_MAX, self.GAP_MOVE_MAX))  # + : toward the cloth
+        self.ev("stance_gap", gap_cm=round(100 * gap, 1), want_cm=round(100 * want, 1), move_cm=round(100 * move, 1))
+        if abs(move) < 0.01:
+            return
+        self.log.info(f"reposition: {100 * gap:.0f} cm between the base and the cloth seen beside it; "
+                      f"moving the stance {abs(100 * move):.0f} cm {'in' if move > 0 else 'out'} to leave {100 * want:.0f} cm")
+        arm = np.array([math.sin(pyaw), -math.cos(pyaw)])  # the stance's -y, plan frame
+        sp["pose_now"] = [px + move * arm[0], py + move * arm[1], pyaw]
+
     def _stance_fix(self, sp):
         """After _relocate the base is at the plan frame's origin, heading 0, and sp["pose_now"] is the
-        stance measured on the shirt. Drive and turn onto it if it is off by more than STANCE_TOL /
+        stance measured on the shirt (moved to keep stance_gap, _hold_gap). Drive and turn onto it if it is
+        off by more than STANCE_TOL along, STANCE_TOL_SIDE toward the cloth or
         STANCE_TOL_YAW. False when there is nothing (more) to do, or the correction is not safe."""
+        self._hold_gap(sp)
         px, py, pyaw = (float(v) for v in sp["pose_now"])
         off = math.hypot(px, py)
         dyaw = (pyaw + math.pi) % (2 * math.pi) - math.pi
         self.ev("stance_error", off_cm=round(100 * off, 1), along_cm=round(100 * px, 1), side_cm=round(100 * py, 1),
                 yaw_deg=round(math.degrees(dyaw), 1))
-        if off < self.STANCE_TOL and abs(dyaw) < self.STANCE_TOL_YAW:
+        if abs(px) < self.STANCE_TOL and abs(py) < self.STANCE_TOL_SIDE and abs(dyaw) < self.STANCE_TOL_YAW:
             self.log.info(f"reposition: at the stance ({100 * off:.1f} cm, {math.degrees(dyaw):+.1f} deg off, on the shirt)")
             return False
         if off > self.STANCE_FIX_MAX:
             self.log.warn(f"reposition: the look puts the stance {100 * off:.0f} cm away; not driving on one look")
             return False
-        if off >= self.STANCE_TOL:
+        if abs(px) >= self.STANCE_TOL or abs(py) >= self.STANCE_TOL_SIDE:
             problems = G.route_problems(self._cloud(), (0.0, 0.0), [], (px, py), self.base_half_width,
                                         self.base_geom()[1] + self.cloth_margin(), self.cloth_margin())
             if problems:
@@ -2504,7 +2534,7 @@ class FoldTask:
                 return False
             self.log.info(f"reposition: stance {100 * px:+.0f} cm along, {100 * py:+.0f} cm to the side, "
                           f"{math.degrees(dyaw):+.0f} deg off (on the shirt): driving onto it")
-            if abs(py) >= self.STANCE_TOL:
+            if abs(py) >= self.STANCE_TOL_SIDE:
                 aim = math.atan2(py, px)
                 d = off
                 if abs(aim) > math.pi / 2:  # behind: back up to it instead of turning round
@@ -3322,6 +3352,9 @@ class FoldNode(Node):
         # m: the least gap a drive may actually leave (0: not over the cloth). Below
         # base_cloth_clearance a stance or route is still taken, with a tight_clearance warning.
         dp("base_cloth_margin", 0.0)
+        # m: the gap a stance leaves between the base's arm side and the nearest cloth the camera sees
+        # there (the plan's standoff is measured on the fold model, which can sit a few cm off the shirt)
+        dp("stance_gap", 0.05)
         # traj:=smooth carry: lift pickup_lift straight up, peak at lay_height_ratio x half the travel
         # over the fold line, then a diagonal down onto the goal (low folds: the flap stays near the floor)
         dp("lay_height_ratio", 0.3)

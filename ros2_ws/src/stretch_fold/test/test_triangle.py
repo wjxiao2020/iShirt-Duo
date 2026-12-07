@@ -557,3 +557,22 @@ def test_a_stance_move_that_drifts_is_finished_on_the_shirt():
     assert abs((io.yaw - planned[2] + np.pi) % (2 * np.pi) - np.pi) < np.radians(4)
     # And the model the next grasps use sits on the real shirt.
     assert G.iou(G.raster(t._cloud(), GX, GY, RES), t.observe()) > 0.85
+
+
+def test_the_stance_leaves_the_set_gap_to_the_cloth_it_sees():
+    # The stance's standoff is measured on the fold model; the real hem lay closer and the base
+    # stopped right next to it. On arrival it now keeps stance_gap (5 cm) to the cloth it sees.
+    t, io = _task()
+    t.stance_gap = 0.05
+    t._save = lambda *a, **k: None
+    model = t._cloud().copy()
+    sp = t.away_stance(model)
+    arm = np.array([np.sin(sp["pose"][2]), -np.cos(sp["pose"][2])])
+    world = model - 0.06 * arm  # the real shirt sits 6 cm closer to the stance than the model says
+    t.observe = _camera(io, world)
+    assert t.reposition() is True
+    half = t.base_geom()[0]
+    q = G.to_frame(world, (io.x, io.y, io.yaw))
+    beside = q[(np.abs(q[:, 0]) <= t.base_geom()[1]) & (q[:, 1] < 0)]
+    gap = float(np.percentile(-beside[:, 1], 1)) - half
+    assert gap == pytest.approx(0.05, abs=0.015)
