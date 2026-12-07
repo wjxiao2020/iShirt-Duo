@@ -16,7 +16,7 @@ class Gantry:
     ARM_MIN, ext_max, lift_range = SIO.ARM_MIN, 0.52, (0.0, 1.1)
     GLIDE_MAX_S, BASE_CHUNK, PATH_MIN_SPEED, PATH_MIN_S = SIO.GLIDE_MAX_S, SIO.BASE_CHUNK, SIO.PATH_MIN_SPEED, SIO.PATH_MIN_S
     CARRY_SPEED, SLOW_SPEED, SLOW_ZONE = SIO.CARRY_SPEED, SIO.SLOW_SPEED, SIO.SLOW_ZONE
-    STALE_CONTACT_S, CONTACT_RETRY_JOINTS = SIO.STALE_CONTACT_S, SIO.CONTACT_RETRY_JOINTS
+    STALE_CONTACT_S, CONTACT_RETRY_JOINTS, BASE_KEEP_M = SIO.STALE_CONTACT_S, SIO.CONTACT_RETRY_JOINTS, SIO.BASE_KEEP_M
     path_plan, send_path, follow = SIO.path_plan, SIO.send_path, SIO.follow
 
     def __init__(self):
@@ -56,8 +56,8 @@ class Gantry:
                 else:
                     self.q[n] = v
             if self.fail and self.fail[0][0] == len(self.goals) and self.fail[0][1] == i:
-                _, _, code, err = self.fail.pop(0)
-                return False, 4, code, err, 1.0
+                _, _, code, err, *status = self.fail.pop(0)
+                return False, (status or [4])[0], code, err, 1.0
         return True, 4, 0, "", 1.0
 
     # What the path pick-place calls besides follow
@@ -121,7 +121,8 @@ def _task():
     io = Gantry()
     t = types.SimpleNamespace(io=io, executed=[], t0=0.0, events=[], height_ratio=0.3, lay_height_ratio=0.3,
                               collar_first=False, pickup_lift=0.03, log=io.log,
-                              APPROACH_SPEED=FT.APPROACH_SPEED, HOVER_TOL=FT.HOVER_TOL)
+                              APPROACH_SPEED=FT.APPROACH_SPEED, HOVER_TOL=FT.HOVER_TOL,
+                              _path_cut_short=FT._path_cut_short)
     t.ev = lambda kind, **d: t.events.append((kind, d))
     t.vision_reference = t.record_gripper_frame = lambda *a: None
     return t, io
@@ -139,7 +140,7 @@ def test_a_pick_place_is_four_goals_and_no_settle_waits():
     assert len(io.goals) == 4
     assert [e for e in io.log_ if e[0] in ("move_to", "lower_to")] == []  # landed on target: no corrections
     assert [e for e in io.log_ if e[0] == "grip"] == [("grip", True, False), ("grip", False, False)]
-    assert io.grasp_point() == pytest.approx([0.27, -0.40, 0.075])
+    assert io.grasp_point() == pytest.approx([0.27, -0.40, 0.075], abs=1e-4)  # + the base keep-alive (BASE_KEEP_M)
     approach = io.goals[0].trajectory
     assert len(approach.points) >= 2  # up to hover, then across: never toward the cloth off target
     carry = io.goals[2].trajectory
@@ -173,3 +174,32 @@ def test_a_carry_that_fails_puts_the_cloth_down_before_letting_go():
         _pick_place(t)
     grips = [e for e in io.log_ if e[0] in ("lower_to", "grip")]
     assert grips[-2][0] == "lower_to" and grips[-1] == ("grip", False, False)
+
+
+def test_every_point_of_a_base_path_moves_the_base():
+    # stretch_driver drops a base value of 0 from a point and then aborts the goal (KeyError in its
+    # feedback): runs 20261207-170459 / -170841 lost the carry's straight-down last point that way.
+    io = Gantry()
+    start = io.grasp_point()
+    plan = io.path_plan([(start + [0.12, 0.0, 0.03], 0.08), (start + [0.24, 0.0, 0.0], 0.08),
+                         (start + [0.24, 0.0, -0.03], 0.02)])
+    assert all(not np.isclose(j["translate_mobile_base"], 0.0, rtol=1e-5, atol=1e-8) for j, _, _ in plan)
+    assert all(abs(j["translate_mobile_base"]) < 0.005 for j, _, _ in plan[-1:])  # inside the driver's "reached"
+    assert sum(j["translate_mobile_base"] for j, _, _ in plan) == pytest.approx(0.24, abs=1e-4)
+
+
+def test_a_carry_the_driver_aborts_is_finished_closed_loop_and_counts():
+    t, io = _task()
+    io.fail = [(3, 2, 0, "", 6)]  # status 6, error_code 0: what the driver's abort looks like
+    assert _pick_place(t) is True
+    assert "path_cut_short" in [k for k, _ in t.events]
+    moves = [e for e in io.log_ if e[0] in ("move_to", "lower_to", "grip")]
+    assert moves[-3:] == [("move_to", [0.27, -0.4, 0.05]), ("lower_to", 0.04), ("grip", False, False)]
+    assert dict(t.events)["release"]["goal_err_cm"] == pytest.approx(0.0, abs=0.01)
+
+
+def test_a_descent_the_driver_aborts_still_reaches_the_grasp():
+    t, io = _task()
+    io.fail = [(2, 0, 0, "", 6)]
+    assert _pick_place(t) is True
+    assert ("lower_to", 0.02) in io.log_

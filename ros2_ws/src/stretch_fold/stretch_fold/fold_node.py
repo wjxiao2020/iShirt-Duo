@@ -777,6 +777,13 @@ class StretchIO:
     PATH_MIN_SPEED = 0.02  # m/s for a joint that barely moves in a path point (0 would stall it)
     PATH_MIN_S = 0.5  # s: shortest path point
 
+    # m: stretch_driver drops a base value np.isclose to 0 (atol 1e-8) from that point, and then its
+    # feedback_callback raises KeyError('translate_mobile_base') mid-goal: rclpy aborts the goal
+    # (status 6, error_code 0, no message). Runs 20261207-170459 and -170841 lost the carry that way
+    # on its straight-down last point. A base path keeps the base in every point at least this far
+    # (far inside the driver's 5 mm "reached"), so the point is reached at once instead.
+    BASE_KEEP_M = 1e-5
+
     def path_plan(self, pts):
         """Grasp-centre waypoints [(plan-frame xyz, speed m/s)] -> the points of one multi-point
         position-mode goal: [(joints, speed, seconds)], joints absolute except translate_mobile_base
@@ -810,7 +817,10 @@ class StretchIO:
                 joints = {"wrist_extension": e1 + i * d[1] / n, "joint_lift": l1 + i * d[2] / n}
                 speed = {"wrist_extension": abs(d[1]) / n / sec, "joint_lift": abs(d[2]) / n / sec}
                 if base:
-                    joints["translate_mobile_base"], speed["translate_mobile_base"] = d[0] / n, abs(d[0]) / n / sec
+                    db = d[0] / n
+                    if abs(db) < self.BASE_KEEP_M:
+                        db = math.copysign(self.BASE_KEEP_M, db)
+                    joints["translate_mobile_base"], speed["translate_mobile_base"] = db, abs(db) / sec
                 speed = {k: float(max(sp, self.PATH_MIN_SPEED)) for k, sp in speed.items()}
                 out.append(({k: float(q) for k, q in joints.items()}, speed, sec))
         return out
@@ -2749,6 +2759,13 @@ class FoldTask:
     APPROACH_SPEED = 0.12  # m/s: grasp-centre speed of path moves with nothing held
     HOVER_TOL = 0.004  # m: a path that ends further than this from the hover point is corrected on TF
 
+    @staticmethod
+    def _path_cut_short(e):
+        """A path goal that ran and ended early without a contact (timed out -4, or aborted by the
+        driver: status 6) leaves the joints part way. Finishing closed-loop from there is safe; a
+        contact or an unreachable point is not."""
+        return isinstance(e, MotionError) and not isinstance(e, (Contact, Unreachable)) and "path goal ended" in str(e)
+
     def _pick_place_path(self, label, kind, grasp_xy, target_xy, goal, pitch, z_grasp, place_z, hover):
         """traj:=path. The same pick-place as traj:=smooth (approach at hover, guarded descent, the
         G-fold rise over the fold line and the diagonal down onto the goal), sent as three
@@ -2770,10 +2787,10 @@ class FoldTask:
         try:
             io.follow([(via, self.APPROACH_SPEED), (hp, self.APPROACH_SPEED)])
         except MotionError as e:
-            if isinstance(e, Contact) or "error_code=-4" not in str(e):
+            if not self._path_cut_short(e):
                 raise
-            self.log.warn(f"{label}: approach timed out (base stalled?); correcting from where it stopped")
-            self.ev("path_timeout", step=label, phase="approach")
+            self.log.warn(f"{label}: approach cut short ({e}); correcting from where it stopped")
+            self.ev("path_cut_short", step=label, phase="approach", error=str(e))
         err = float(np.linalg.norm(hp - io.grasp_point()))
         if err > self.HOVER_TOL:
             self.ev("path_correct", step=label, phase="hover", err_cm=round(100 * err, 2))
@@ -2788,6 +2805,12 @@ class FoldTask:
                 raise
             descent = "contact"  # the fingertips are on the surface: as low as the pinch goes
             self.ev("touchdown_contact", target_z=z_grasp, z=float(io.grasp_point()[2]), lift=io.joint("joint_lift"))
+        except MotionError as e:
+            if not self._path_cut_short(e):
+                raise
+            self.log.warn(f"{label}: descent cut short ({e}); finishing it closed-loop")
+            self.ev("path_cut_short", step=label, phase="descent", error=str(e))
+            descent = io.lower_to(z_grasp, allow_contact=True)
         gc, b = io.grasp_point(), io.base_xy_yaw()
         self.ev("at_grasp", step=label, planned=np.r_[grasp_xy, z_grasp], measured=gc, base=b, descent=descent)
         self.log.info(f"{label}: at grasp, error {100*np.linalg.norm(gc[:2]-grasp_xy):.1f} cm xy / {100*(gc[2]-z_grasp):+.1f} cm z; "
@@ -2813,10 +2836,10 @@ class FoldTask:
                     raise
                 self.ev("touchdown_contact", target_z=place_z, z=float(io.grasp_point()[2]), lift=io.joint("joint_lift"))
             except MotionError as e:
-                if "error_code=-4" not in str(e):
+                if not self._path_cut_short(e):
                     raise
-                self.log.warn(f"{label}: carry timed out (base stalled?); finishing it closed-loop")
-                self.ev("path_timeout", step=label, phase="carry")
+                self.log.warn(f"{label}: carry cut short ({e}); finishing it closed-loop")
+                self.ev("path_cut_short", step=label, phase="carry", error=str(e))
                 io.move_to(np.r_[goal, place_z + 0.01], order="auto", tol=0.015, max_corrections=1)
                 io.lower_to(place_z, allow_contact=True)
         except Exception:
@@ -2833,7 +2856,13 @@ class FoldTask:
             except Exception as e:  # noqa: BLE001
                 self.ev("release", step=label, error=str(e))
         gp = io.grasp_point()
-        io.follow([(np.r_[gp[:2], hover], self.APPROACH_SPEED)])
+        try:
+            io.follow([(np.r_[gp[:2], hover], self.APPROACH_SPEED)])
+        except MotionError as e:
+            if not self._path_cut_short(e):
+                raise
+            self.ev("path_cut_short", step=label, phase="up", error=str(e))
+            io.lower_to(hover)  # lift only: the fold is placed, just get clear of it
         return True
 
     def _signed_dist(self, mask):
