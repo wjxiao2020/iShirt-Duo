@@ -43,6 +43,22 @@ def mask_points(bev, grid_x, grid_y, res):
     return np.c_[grid_x[0] + c * res, grid_y[0] + r * res]
 
 
+def cloth_components(bev, min_frac):
+    """The cloth in a bird's-eye mask: its connected pieces at least min_frac of the largest one.
+    Returns (mask, dropped): dropped lists the other pieces as (cells, (row, col) centroid). A small
+    blob that is not the floor's colour (a strip of red tape 10 cm from the base, runs
+    20261207-164945 to 165538) is not the shirt, and planning around it as cloth stopped the run."""
+    import cv2
+    b = np.asarray(bev).astype(np.uint8)
+    n, lbl, st, cen = cv2.connectedComponentsWithStats(b, connectivity=8)
+    if n <= 2:
+        return np.asarray(bev, bool), []
+    areas = st[1:, cv2.CC_STAT_AREA]
+    keep = np.flatnonzero(areas >= min_frac * areas.max()) + 1
+    dropped = [(int(st[i, cv2.CC_STAT_AREA]), (float(cen[i, 1]), float(cen[i, 0]))) for i in range(1, n) if i not in keep]
+    return np.isin(lbl, keep), dropped
+
+
 def reflect(xy, a, b, side_point):
     """Reflect the points of xy lying on side_point's side of line a-b across it."""
     a, b = np.asarray(a, float), np.asarray(b, float)

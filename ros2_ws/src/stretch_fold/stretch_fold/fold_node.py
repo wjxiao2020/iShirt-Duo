@@ -1199,6 +1199,7 @@ class FoldTask:
         self.lay_height_ratio, self.pickup_lift = p("lay_height_ratio"), p("pickup_lift")
         self.side = None  # side stance (G.side_stance) for fold_style:=triangle / rectangle, set in plan()
         self.shirt_min_iou = p("shirt_min_iou")
+        self.blob_min_frac, self.approach = p("blob_min_frac"), p("approach")
         self.skip_unreachable = p("skip_unreachable")
         self.skipped_steps = set()  # step indices CheckReach skipped (skip_unreachable)
         self.obs_folds = 0  # len(folds_done) when last_obs was taken
@@ -1666,6 +1667,14 @@ class FoldTask:
                     self.ev("arm_masked", obs=self.n_obs, look=i, cells=int((b & near).sum()))
                 b &= ~near
             bev = b if bev is None else (bev | b)
+        if bev is not None:
+            bev, dropped = G.cloth_components(bev, getattr(self, "blob_min_frac", 0.0))
+            if dropped:
+                gx, gy, res = self.grid
+                at = [[round(gx[0] + c * res, 3), round(gy[0] + r * res, 3)] for _, (r, c) in dropped]
+                self.ev("blobs_dropped", obs=self.n_obs, cells=[n for n, _ in dropped], at=at)
+                self.log.warn(f"not the shirt (separate, < {100 * self.blob_min_frac:.0f}% of it), ignored: "
+                              + ", ".join(f"{n} cells at ({x:+.2f}, {y:+.2f})" for (n, _), (x, y) in zip(dropped, at)))
         self.io.after_look()
         return bev
 
@@ -1763,6 +1772,13 @@ class FoldTask:
         self.steps, self.folds = plan_fn(self.landmarks, inset=self.grasp_inset) if plan_fn is G.plan_rectangle \
             else plan_fn(self.landmarks)
         self.steps = self.steps[: self.max_steps]
+        moved = self.approach_shirt()
+        if moved is False:
+            return False
+        if moved:  # the model is in the new frame now: plan again from there
+            self.steps, self.folds = plan_fn(self.landmarks, inset=self.grasp_inset) if plan_fn is G.plan_rectangle \
+                else plan_fn(self.landmarks)
+            self.steps = self.steps[: self.max_steps]
         if self.fold_style == "rectangle" and self.collar_first:
             self.choose_stances()
         self.side = None
@@ -1797,6 +1813,42 @@ class FoldTask:
                 folds=[[a, b, f] for a, b, f in self.folds])
         self._save()
         return self.front_clearance_ok() and self.plan_in_reach()
+
+    def approach_shirt(self):
+        """The shirt lies past the arm's reach for the folds done from here (run 20261207-165137: the
+        sleeves 0.86 m out, the arm reaching 0.78): turn toward it, drive the shortfall, turn back,
+        and line the model up with a new look (_move_to_stance). None: no move needed; True: moved
+        (the caller re-plans from the moved model); False: the drive would cross the cloth."""
+        if not getattr(self, "approach", False):
+            return None
+        ends = [self.io.ext_max - self.io.offs[pt][1] for pt in self.pitches if pt in self.io.offs]
+        front = [st for st in self.steps if st.get("stance") not in ("side", "side2")]
+        if not ends or not front:
+            return None
+        reach = max(ends) - 0.02  # the margin side_stance keeps (_side_limits)
+        bx, by, yaw = self.io.base_xy_yaw()
+        pts = np.array([p for st in front for p in (st["grasp"], G.target_for(st["grasp"], self.folds[st["fold"]]))])
+        out = -G.to_frame(pts, (bx, by, yaw))[:, 1]  # distance out on the arm side
+        d = float(out.max()) - reach
+        if d <= 0:
+            return None
+        # Toward the shirt is the arm side (-y of the base).
+        toward = yaw - math.pi / 2
+        end = (bx + d * math.cos(toward), by + d * math.sin(toward))
+        turn_r = self.base_geom()[1] + self.cloth_margin()
+        problems = G.route_problems(self.flat_pts, (bx, by), [(bx, by), end], end, self.base_half_width,
+                                    turn_r, self.cloth_margin())
+        if (np.linalg.norm(self.flat_pts - end, axis=1) < turn_r).any():
+            problems.append("cloth inside the turn there")
+        self.ev("approach", shortfall=d, farthest_m=float(out.max()), reach_m=reach, end=end, problems=problems)
+        if problems:
+            self.log.error(f"the shirt is {100 * d:.0f} cm past the arm's reach, and driving toward it would cross it "
+                           f"({'; '.join(problems)}): move it {100 * d + 3:.0f} cm toward the robot and run again")
+            return False
+        self.log.info(f"the shirt is {100 * d:.0f} cm past the arm's reach: driving {100 * d:.0f} cm toward it")
+        self._move_to_stance({"kind": "approach", "pose": (end[0], end[1], yaw), "route": [(bx, by), end],
+                              "turn": (bx, by), "headings": [toward, yaw]})
+        return True
 
     def choose_stances(self):
         """Fold from where the robot parks whenever the arm reaches: each group of side-stance
@@ -3275,6 +3327,10 @@ class FoldNode(Node):
         # over the fold line, then a diagonal down onto the goal (low folds: the flap stays near the floor)
         dp("lay_height_ratio", 0.3)
         dp("pickup_lift", 0.02)
+        # Mask pieces smaller than this fraction of the largest are not the shirt (tape, a sock, glare).
+        dp("blob_min_frac", 0.02)
+        # Shirt laid past the arm's reach from where the robot parked: drive toward it, just enough.
+        dp("approach", True)
         dp("shirt_min_iou", 0.6)  # reject landmark sets whose template fit is worse
         dp("skip_unreachable", False)  # drop planned steps outside the arm's reach instead of failing
         dp("towel_size", 0.0)  # m, side of a square towel; > 0: reject detections whose sides are off by > tol
