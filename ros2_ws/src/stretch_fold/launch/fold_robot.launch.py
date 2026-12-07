@@ -98,6 +98,9 @@ ARGS = {
     # grasp to edge_inset in from it (the head camera's edge is good to ~2 cm) | "log" | "none"
     "edge_check": "correct",
     "edge_inset": "0.008",
+    # Re-find each step's grasp and fold line on the cloth as it looks after the last fold (true), or
+    # trust the fold model's predicted shape (false)
+    "refind": "true",
     "gripper_camera": "true",  # start the D405 here (when grasp_vision or edge_check uses it); false if you run it yourself
     # Low surfaces (the floor): step the retracted arm down until it stops and never command the lift
     # below that. A bin at the foot of the mast or thick carpet stops it above where the URDF puts the
@@ -147,6 +150,7 @@ def _setup(context):
         "pinch_calibration": lc("pinch_calibration") == "true", "grasp_check_lift": float(lc("grasp_check_lift")),
         "grasp_vision": lc("grasp_vision"),
         "edge_check": lc("edge_check"), "edge_inset": float(lc("edge_inset")),
+        "refind": lc("refind") == "true",
         "touch_down": lc("touch_down"), "reach_pitch": float(lc("reach_pitch")),
         "meta_shirt": lc("shirt"), "meta_surface": lc("surface"), "meta_operator": lc("operator"),
         "meta_notes": lc("notes"),
