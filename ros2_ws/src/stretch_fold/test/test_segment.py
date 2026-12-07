@@ -7,10 +7,7 @@ import numpy as np
 import pytest
 
 from stretch_fold import geometry as G
-from stretch_fold import use_fold_lib
-
-use_fold_lib()
-from fold import perception as P  # noqa: E402
+from stretch_fold import perception as P
 
 TZ = 0.55  # short table
 TABLE_X, TABLE_Y = (-0.30, 0.30), (-0.70, -0.08)  # small table top: the floor shows all around it

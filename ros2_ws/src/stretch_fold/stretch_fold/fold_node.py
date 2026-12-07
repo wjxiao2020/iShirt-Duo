@@ -60,15 +60,13 @@ from tf2_ros import Buffer, TransformListener
 from trajectory_msgs.msg import JointTrajectoryPoint
 
 from stretch_fold import geometry as G
+from stretch_fold import perception as P
 from stretch_fold import refind as RF
 from stretch_fold import grasp_vision as GV
 from stretch_fold import robot_model as RM
 from stretch_fold import view as V
 from stretch_fold import runlog as RL
-from stretch_fold import repo_root, use_fold_lib
-
-use_fold_lib()
-from fold import perception as P  # noqa: E402  (shared classical perception library)
+from stretch_fold import repo_root
 
 PITCH_DOWN = -1.57
 
@@ -1326,22 +1324,12 @@ class FoldTask:
                 self.rl.capture(rgb, K, R, t, obs=self.n_obs, look=i, look_cmd=list(look), purpose=purpose,
                                 base=self.io.base_xy_yaw(), table_z=self.table_z, segment="table_depth",
                                 depth=self.io.last_aligned_depth)
-            dbg = {}
-            # Nothing lies below the floor: accept a deep band below it (dark carpet gives sparse,
-            # biased depth: the floor read 3-5 cm low at 1.5-3 m on the robot). The colour threshold
-            # comes from the work area in front of the arm only (x +-0.7 m along the base, up to
-            # 1.1 m out), not from far clutter or the robot's own parts.
-            m = P.segment_table_depth(rgb, self.io.last_aligned_depth, K, R, t, self.table_z, band=(-0.15, 0.06),
-                                      work_xy=((-0.7 + look[0], 0.7 + look[0]), (-1.1, -0.15)), debug=dbg)
+            m, R, deg, dbg = P.segment_floor(rgb, self.io.last_aligned_depth, K, R, t, self.table_z, look_x=look[0])
             self.ev("segment", obs=self.n_obs, look=i, table_px=dbg["table_px"], cloth_px=dbg["cloth_px"],
                     table_lab=dbg["table_lab"], thr=dbg["thr"])
-            self.log.info(f"segment obs {self.n_obs} look {i}: table {dbg['table_px']} px, cloth {dbg['cloth_px']} px, "
-                          f"colour threshold {dbg['thr']:.1f}")
-            # Known surface height (the floor): re-level the camera pose from the depth of the bare
-            # surface before projecting the cloth (head calibration is ~1 deg off on the robot).
-            R, deg = P.level_camera(self.io.last_aligned_depth, K, R, t, dbg["table"] & ~m, self.table_z)
             self.ev("level_camera", obs=self.n_obs, look=i, correction_deg=deg)
-            self.log.info(f"level camera obs {self.n_obs} look {i}: corrected tilt {deg:+.2f} deg")
+            self.log.info(f"segment obs {self.n_obs} look {i}: table {dbg['table_px']} px, cloth {dbg['cloth_px']} px, "
+                          f"colour threshold {dbg['thr']:.1f}; camera re-levelled {deg:+.2f} deg")
             seg_bgr = cv2.cvtColor(P.draw_segmentation(rgb, m, dbg), cv2.COLOR_RGB2BGR)
             self.view.seg_thumb = cv2.resize(cv2.rotate(seg_bgr, cv2.ROTATE_90_CLOCKWISE), None, fx=0.3, fy=0.3)
             if self.out:

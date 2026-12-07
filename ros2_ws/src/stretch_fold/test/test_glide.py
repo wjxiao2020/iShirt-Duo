@@ -1,6 +1,5 @@
 """Smooth carry (traj:=smooth): one synchronized arm + lift + base goal per segment."""
 
-import types
 
 import numpy as np
 import pytest

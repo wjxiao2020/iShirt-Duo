@@ -1,12 +1,12 @@
-"""Replay a recorded fold run (real robot or ROS sim) offline, without the robot or ROS.
+"""Replay a recorded fold run offline, without the robot or ROS.
 
     ros2 run stretch_fold replay <run_dir> [--margin M]
     (or: PYTHONPATH=ros2_ws/src/stretch_fold python3 -m stretch_fold.replay <run_dir>)
 
-1. Perception: re-runs the current segmentation + table projection + landmark code on every
-   saved camera capture (with the camera model and pose saved beside it) and compares the
-   result with what the node detected during the run. On sim runs it also scores against the
-   true shirt. Use it as a regression test whenever perception code changes.
+1. Perception: re-runs the current floor segmentation + projection + landmark code on every
+   saved camera capture (with its depth, camera model and pose saved beside it) and compares the
+   result with what the node detected during the run. Use it as a regression test whenever
+   perception code changes.
 2. Grasp check: the empty-close calibration and every post-lift finger reading, a suggested
    held/empty margin, and how many decisions a different --margin would change.
 3. Motion: planned vs measured grasp position, release error, failed or slow commands.
@@ -23,11 +23,8 @@ import pathlib
 import numpy as np
 
 from stretch_fold import geometry as G
+from stretch_fold import perception as P
 from stretch_fold import runlog as RL
-from stretch_fold import use_fold_lib
-
-use_fold_lib()
-from fold import perception as P  # noqa: E402
 
 GRID = (P.GRID_X, P.GRID_Y, P.GRID_RES)
 
@@ -40,28 +37,21 @@ def _stats(v):
             "min": round(float(v.min()), 3)}
 
 
-def observation_masks(captures, table_z_default=0.74):
-    """{obs index: (bird's-eye mask, purpose)} rebuilt from the saved captures."""
+def observation_masks(captures, surface_z_default=0.0):
+    """{obs index: (bird's-eye mask, purpose)} rebuilt from the saved captures, as observe() builds
+    them on the robot (the arm mask aside: the wrist's pose is not saved). Captures without a
+    depth image cannot be segmented and are left out."""
     out = {}
     for c in captures:
-        z = float(c.get("table_z", table_z_default))
-        b, _ = G.birdseye(P.segment(c["rgb"]), c["K"], c["R"], c["t"], z, *GRID)
+        if c.get("depth_m") is None:
+            continue
+        z = float(c.get("table_z", surface_z_default))
+        m, R, _, _ = P.segment_floor(c["rgb"], c["depth_m"], c["K"], c["R"], c["t"], z,
+                                     look_x=float((c.get("look_cmd") or [0.0])[0]))
+        b, _ = G.birdseye(m, c["K"], R, c["t"], z, *GRID)
         prev = out.get(c["obs"])
         out[c["obs"]] = ((prev[0] | b) if prev else b, c.get("purpose", ""))
     return out
-
-
-def _truth_landmarks(run):
-    """Sim runs only: true landmark positions at the start (shirt.json + cloth_00.npy)."""
-    sj, c0 = run / "shirt.json", run / "cloth_00.npy"
-    if not (sj.exists() and c0.exists()):
-        return None
-    lm, xyz0 = json.loads(sj.read_text())["landmarks"], np.load(c0)
-    truth = {k: xyz0[i, :2] for k, i in lm.items()}
-    for side in ("left", "right"):
-        if f"sleeve_{side}_high" in truth:
-            truth[f"sleeve_{side}_end"] = 0.5 * (truth[f"sleeve_{side}_high"] + truth[f"sleeve_{side}_low"])
-    return truth
 
 
 def _lm_err_cm(a, b):
@@ -72,7 +62,6 @@ def _lm_err_cm(a, b):
 def replay_perception(run, captures, events):
     masks = observation_masks(captures)
     recorded = {e["obs"]: e for e in events if e["kind"] == "perceive"}
-    truth = _truth_landmarks(run)
     per_obs = []
     for obs, (bev, purpose) in sorted(masks.items()):
         row = {"obs": obs, "purpose": purpose, "mask_cells": int(bev.sum())}
@@ -80,15 +69,11 @@ def replay_perception(run, captures, events):
             rec = recorded[obs]
             row["recorded_mask_cells"] = rec.get("mask_cells")
             try:
-                det, _ = P.landmarks_from_mask(bev)
+                det, _ = P.landmarks_from_mask(bev, expect_angle_deg=180.0)
                 now = P.as_plan_landmarks({k: v for k, v in det.items() if not k.startswith("_")})
                 d = _lm_err_cm(now, rec["landmarks"])
                 row["landmark_change_cm"] = d
                 row["landmark_change_max_cm"] = max(d.values()) if d else None
-                if truth:
-                    e_now, e_rec = _lm_err_cm(now, truth), _lm_err_cm(rec["landmarks"], truth)
-                    row["err_vs_truth_mean_cm"] = {"now": round(float(np.mean(list(e_now.values()))), 2),
-                                                   "recorded": round(float(np.mean(list(e_rec.values()))), 2)}
             except Exception as e:  # noqa: BLE001  (a regression that breaks detection is a result too)
                 row["error"] = f"{type(e).__name__}: {e}"
         per_obs.append(row)

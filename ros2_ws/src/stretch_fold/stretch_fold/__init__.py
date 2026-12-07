@@ -1,27 +1,17 @@
-"""stretch_fold: t-shirt folding on Stretch through the standard stretch_driver interfaces.
-
-The perception / fold-geometry library lives in the repo's `sim/fold` package (shared with
-the raw-MuJoCo experiments). `use_fold_lib()` puts it on sys.path.
-"""
+"""stretch_fold: t-shirt folding on the floor with Hello Robot Stretch, through the standard
+stretch_driver interfaces."""
 
 import os
 import pathlib
-import sys
 
 
 def repo_root() -> pathlib.Path:
+    """The git checkout this package runs from (colcon --symlink-install links back into it), or
+    FOLD_REPO_ROOT."""
     env = os.environ.get("FOLD_REPO_ROOT")
     if env:
         return pathlib.Path(env)
     for p in pathlib.Path(__file__).resolve().parents:
-        if (p / "sim" / "fold" / "__init__.py").is_file():
+        if (p / "ros2_ws" / "src" / "stretch_fold").is_dir():
             return p
-    raise RuntimeError("Cannot find the repo (sim/fold). Set FOLD_REPO_ROOT to the robotics repo root.")
-
-
-def use_fold_lib() -> pathlib.Path:
-    root = repo_root()
-    sim = str(root / "sim")
-    if sim not in sys.path:
-        sys.path.insert(0, sim)
-    return root
+    raise RuntimeError("Cannot find the repo (ros2_ws/src/stretch_fold above this file). Set FOLD_REPO_ROOT.")
