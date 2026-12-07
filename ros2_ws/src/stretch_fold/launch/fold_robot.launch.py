@@ -45,7 +45,7 @@ ARGS = {
     # clear floor there). rectangle: the same lay-out and robot moves; sleeves in, left half onto the
     # right, collar down to the hem (five steps, ends a rectangle). classic: hem toward the robot,
     # the old seven-step fold.
-    "fold_style": "rectangle",
+    "fold_style": "triangle",  # sleeves over, hem corners into a triangle, tip to collar, letter fold, bottom up
     # Steps out of reach from where the robot parks: "bottom" drives around to beyond the hem
     # (rectangle: sleeves and shoulder from the collar, hem corner and collar-to-hem from the hem);
     # "side" folds them from the shirt's side.
