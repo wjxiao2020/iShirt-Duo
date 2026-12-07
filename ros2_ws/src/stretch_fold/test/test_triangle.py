@@ -318,7 +318,7 @@ def test_second_sleeve_grasp_follows_the_shirt_after_the_first_fold():
     t.observe = lambda purpose: G.raster(t._cloud() + shift, GX, GY, RES)
     seen = []
     t.step_pitches = lambda g, tgt: (fold_node.PITCH_DOWN, fold_node.PITCH_DOWN)
-    t.pick_place = lambda grasp, tgt, label, low=False, measured=False: seen.append(np.asarray(grasp))
+    t.pick_place = lambda grasp, tgt, label, low=False, measured=False, **kw: seen.append(np.asarray(grasp))
     assert t.do_step(1) is True
     assert seen[0] == pytest.approx(planned + shift, abs=0.025)  # corner grasps go EDGE_INSET (2 cm) inside
     assert t.realigned_folds == 1
@@ -576,3 +576,39 @@ def test_the_stance_leaves_the_set_gap_to_the_cloth_it_sees():
     beside = q[(np.abs(q[:, 0]) <= t.base_geom()[1]) & (q[:, 1] < 0)]
     gap = float(np.percentile(-beside[:, 1], 1)) - half
     assert gap == pytest.approx(0.05, abs=0.015)
+
+
+def test_the_last_fold_grips_with_the_fingers_turned():
+    # Operator, 2026-12-07: for the last fold, rotate the gripper 90 degrees so it grips the other way.
+    t, io = _task()
+    t.folds_done = [0, 1, 2, 3, 4]
+    t.steps[-1]["grip_roll"] = np.pi / 2
+    t.obs_folds = t.realigned_folds = 5
+    t.last_obs = G.raster(t._cloud(), GX, GY, RES)
+    t.attempts, t.grasp_failures, t.skipped_steps, t.grasp_miss_m = {}, [], set(), 0.03
+    t.view = type("V", (), {})()
+    t.step_pitches = lambda g, tgt: (fold_node.PITCH_DOWN, fold_node.PITCH_DOWN)
+    rolls = []
+    t.pick_place = lambda grasp, tgt, label, low=False, measured=False, roll=0.0: rolls.append(roll)
+    t.steps[-1]["stance"] = "front"
+    assert t.do_step(len(t.steps) - 1) is True
+    assert rolls == [pytest.approx(np.pi / 2)]
+
+
+def test_set_roll_turns_the_fingers_and_the_gantry_keeps_it():
+    import types
+    sent = []
+    io = types.SimpleNamespace(roll=0.0, pitch=fold_node.PITCH_DOWN, offs={fold_node.PITCH_DOWN: np.zeros(3)},
+                               q={"joint_wrist_roll": 0.0})
+    io.send = lambda joints, **kw: (sent.append(dict(joints)), io.q.update(joints))
+    io.joint = lambda n: io.q.get(n, 0.0)
+    io.calibrate = lambda: (sent.append("calibrate"), io.offs.setdefault(io.pitch, np.zeros(3)))
+    io.ev = lambda *a, **k: None
+    fold_node.StretchIO.set_roll(io, np.pi / 2)
+    assert sent == [{"joint_wrist_roll": pytest.approx(np.pi / 2)}, "calibrate"]  # offset re-measured there
+    fold_node.StretchIO.set_roll(io, np.pi / 2)
+    assert len(sent) == 2  # already there: nothing sent
+    sent.clear()
+    io.turn_wrist = None
+    fold_node.StretchIO.turn_wrist(io, -1.05)  # a pitch change keeps the roll
+    assert sent[0]["joint_wrist_roll"] == pytest.approx(np.pi / 2)
