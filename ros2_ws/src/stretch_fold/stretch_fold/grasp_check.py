@@ -15,13 +15,25 @@ class GraspCheckMixin:
     """Did the pinch close on cloth? (FoldTask)"""
 
     # ---- grasp check
+    FINGER_DEPTH = 0.10  # m: in the air, gripper-camera pixels nearer than this (or too near to read) are fingers
+
     def calibrate_gripper(self):
-        """Close the gripper in the air and record where the fingers stop with nothing in them."""
+        """Close the gripper in the air and record where the fingers stop with nothing in them. With
+        the gripper camera on, also which of its pixels the closed fingers cover (finger_px): the
+        grasp check's reference frame is taken with the gripper open (vision_reference), so those
+        pixels see the surface there and the fingers in the check."""
         if self.grasp_check == "none":
             return True
         self.io.gripper(True)
         self.grip_empty = self.io.gripper_pos()
+        closed = self._gripper_depth()
         self.io.gripper(False)
+        opened = self._gripper_depth()
+        self.finger_px = None
+        if closed is not None and opened is not None and np.shape(closed) == np.shape(opened):
+            near = lambda d: ~np.isfinite(d) | (d < self.FINGER_DEPTH)
+            self.finger_px = near(closed) & ~near(opened)
+            self.ev("finger_pixels", n=int(self.finger_px.sum()))
         self.ev("gripper_calibration", empty=self.grip_empty, margin=self.grasp_held_margin)
         self.log.info(f"gripper empty-close position {self.grip_empty:.3f} "
                       f"(held if > {self.grip_empty + self.grasp_held_margin:.3f})")
@@ -122,16 +134,21 @@ class GraspCheckMixin:
         except Exception:  # noqa: BLE001  (recording only)
             pass
 
+    def _gripper_depth(self):
+        try:
+            return self.io.capture_gripper_depth()[0]
+        except Exception:  # noqa: BLE001  (no camera: no finger mask)
+            return None
+
     def vision_reference(self, label, z_grasp):
-        """Before a grasp goes down: gripper closed and empty, at the height the post-lift check will
-        look from (z_grasp + grasp_check_lift), one gripper-camera frame. holding() compares the
-        lifted frame with it (grasp_vision.hidden_area). Adds a lift move and a close/open per grasp."""
+        """Before a grasp goes down: one gripper-camera frame at hover, gripper open and empty.
+        holding() compares the lifted frame with it (grasp_vision.hidden_area, rescaled for the
+        height difference), leaving out the pixels the closed fingers cover (finger_px). Going to
+        the check height and closing for it cost ~5 s a grasp."""
         self._vision_ref = None
         if self.grasp_check == "none" or self.grasp_vision == "none":
             return
         io = self.io
-        io.lower_to(z_grasp + self.grasp_check_lift)
-        io.gripper(True)
         try:
             self._vision_ref = (*io.capture_gripper_depth(), io.grasp_point())
         except Exception as e:  # noqa: BLE001  (no camera / no TF: the check then keeps the grasp)
@@ -141,8 +158,6 @@ class GraspCheckMixin:
             self.n_visref = getattr(self, "n_visref", 0) + 1
             self._save_gripper_depth(f"visref{self.n_visref:03d}", *self._vision_ref, label)
             self.ev("vision_reference", step=label, name=f"visref{self.n_visref:03d}")
-        finally:
-            io.gripper(False)
 
     def gripper_vision(self, label):
         """(held?, info) from the lifted gripper-camera frame against the empty-gripper reference
@@ -161,7 +176,8 @@ class GraspCheckMixin:
         d0, K0, R0, t0, g0 = ref
         if np.shape(d0) != np.shape(depth):
             return None, {"error": f"reference {np.shape(d0)} and check {np.shape(depth)} frames differ in size"}
-        r = GV.hidden_area(d0, depth, K0, R0, t0, g0, radius=self.vision_radius)
+        r = GV.hidden_area(d0, depth, K0, R0, t0, g0, radius=self.vision_radius,
+                           exclude=getattr(self, "finger_px", None))
         if r is None:
             return None, {"error": "too few surface points under the gripper in the reference frame"}
         info = {k: v for k, v in r.items() if k != "mask"}

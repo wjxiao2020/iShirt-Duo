@@ -12,19 +12,23 @@ class ReachMixin:
     """Reach checks for planned steps (FoldTask)."""
 
     def calibrate_reach(self):
-        """Measure the gantry offset at reach_pitch, so steps beyond the wrist-down reach can use
-        it (pitch_for). Nothing to do with reach_pitch off."""
+        """Wrist down at a lift that clears the base (CLEAR_LIFT_START, then the measured
+        base_clear_lift: no trip to the top of the mast), the wrist roll check, and the gantry offset
+        at reach_pitch, so steps beyond the wrist-down reach can use it (pitch_for)."""
         io = self.io
+        io.clear_lift = io.CLEAR_LIFT_START
+        io.work_pose()
+        # Measured with the wrist down; None without a URDF: the arm then turns at the top as before.
+        io.clear_lift = io.measure_base_clear_lift(self.base_clearance)
+        if self.jaw_roll_on:
+            io.measure_jaw()
         for pitch in self.pitches[1:]:
             io.set_pitch(pitch)
             spans = {pp: (-io.offs[pp][1], -io.offs[pp][1] + io.ext_max) for pp in (PITCH_DOWN, pitch) if pp in io.offs}
             self.ev("reach_offset", pitch=pitch, off=io.offs[pitch], spans=spans)
             self.log.info("grasp centre reach out from the base centre: " + ", ".join(
                 f"pitch {pp:.2f}: {a:.3f}-{b:.3f} m" for pp, (a, b) in spans.items()))
-        io.work_pose()
-        if self.jaw_roll_on:
-            io.measure_jaw()
-        io.measure_base_clear_lift(self.base_clearance)
+        io.set_pitch(PITCH_DOWN)
         return True
 
     def spans(self):

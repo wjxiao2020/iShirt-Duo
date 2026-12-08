@@ -112,7 +112,7 @@ class StepMixin:
 
         io.set_pitch(pitch)
         io.hold_heading()
-        io.move_to(np.r_[grasp_xy, hover], tol=0.003)
+        io.move_to(np.r_[grasp_xy, hover])
         roll = io.roll_jaws(close_dir)
         self.vision_reference(label, z_grasp)
         descent = io.lower_to(z_grasp, allow_contact=True)
@@ -157,7 +157,7 @@ class StepMixin:
                 # "auto" (not "together"): reach the place point at carry height, then lower. "together"
                 # dropped the lift to place height at the half-way point and only then drove the base,
                 # dragging the flap flat across the cloth (shirt sleeves).
-                carry(np.r_[goal, place_z + 0.03], last=True, order="auto", max_corrections=3)
+                carry(np.r_[goal, place_z + 0.03], last=True, order="auto")
             io.lower_to(place_z, allow_contact=True)
         except GraspMiss:
             raise

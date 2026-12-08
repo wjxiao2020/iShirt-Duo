@@ -239,14 +239,17 @@ class DriverMixin:
                 if gh.accepted:
                     self._wait(gh.get_result_async(), 300.0)
 
+    OFF_TARGET_S = 1.5  # s at rest off target before wait_settled gives up on a goal
+
     def wait_settled(self, targets=None, base_goal=None, timeout=120.0):
         """Block until the commanded joints are at their targets and nothing is moving.
 
-        Uses joint/odom *velocities* and target tolerances, not wall-clock stillness, so it
-        stays correct when the simulator runs slower than real time. Driver goals can
-        return before the motion is finished (the sim driver times out after 5 s wall).
+        Uses joint/odom *velocities* and target tolerances, not wall-clock stillness. Called after
+        the goal's result, so one fresh still sample on target is enough (3 x 0.1 s of stillness
+        cost ~0.6 s on each of ~1,900 goals in run 20261207-171307). At rest off target for
+        OFF_TARGET_S: "off_target" (send re-sends the goal).
         """
-        t0, still, off, stuck_since = time.time(), 0, 0, None
+        t0, off_since, stuck_since = time.time(), None, None
         while time.time() - t0 < timeout:
             js, odom = self._js, self._odom
             if js is None or self._js_wall < t0:
@@ -274,18 +277,14 @@ class DriverMixin:
                             self.log.warn(f"base stopped {rem*100:.1f} cm short")
                             return False
             if ok and not moving:
-                still += 1
-                if still >= 3:
-                    return True
-            else:
-                still = 0
+                return True
             if not ok and not moving and targets and base_goal is None:
-                off += 1
-                if off >= 15:
+                off_since = off_since or time.time()
+                if time.time() - off_since > self.OFF_TARGET_S:
                     return "off_target"
             else:
-                off = 0
-            time.sleep(0.1)
+                off_since = None
+            time.sleep(0.03)
         self.log.warn(f"wait_settled: timed out (targets {list(targets or {})})")
         return False
 

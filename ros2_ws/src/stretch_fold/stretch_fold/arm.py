@@ -116,13 +116,16 @@ class ArmMixin:
             raise Unreachable(f"{what} {np.round(p, 3)} needs extension {ext:.3f} (limits {EXT_MIN:.3f}-{self.ext_max:.3f})"
                               f" / lift {lift:.3f} ({lo:.3f}-{hi:.3f}) at wrist pitch {self.pitch:.2f}")
 
-    def move_to(self, p, order="auto", tol=0.004, max_corrections=4):
+    def move_to(self, p, order="auto", tol=0.008, max_corrections=1):
         """Gantry move of link_grasp_center to p (plan frame) at the current wrist pitch, closed
         loop on TF.
 
         Base drive -> x (base heading), arm extension -> -y (base frame), lift -> z.
         Explicit waypoints: going up = lift first, then translate; going down = translate,
-        then lower. Then up to `max_corrections` corrections on the measured grasp point.
+        then lower. With the arm pulled in the base drives first, at BASE_SPEED_STOWED (0.15 m/s,
+        not 0.08 with the arm out). Then up to `max_corrections` corrections on the measured grasp
+        point: 8 mm is well inside what the head camera places the cloth to (~2 cm), and each
+        correction is a goal or two of dead time.
         """
         p = np.asarray(p, float)
         dx, ext, lift = self.ik(p)
@@ -135,16 +138,26 @@ class ArmMixin:
         arm = arm if not self._at(arm) else {}
         lifts = {"joint_lift": lift} if not self._at({"joint_lift": lift}) else {}
         send = lambda j: j and self.send(j, duration=dur)
+        base_first = abs(dx) > 0.05 and self.joint("wrist_extension") <= self.STOWED_EXT
         if order == "together":
+            if base_first:
+                self.move_base_by(dx)
             send({**arm, **lifts})
-            self.move_base_by(dx)
+            if not base_first:
+                self.move_base_by(dx)
         elif going_up:
             send(lifts)
+            if base_first:
+                self.move_base_by(dx)
             send(arm)
-            self.move_base_by(dx)
+            if not base_first:
+                self.move_base_by(dx)
         else:
+            if base_first:
+                self.move_base_by(dx)
             send(arm)
-            self.move_base_by(dx)
+            if not base_first:
+                self.move_base_by(dx)
             send(lifts)
         for _ in range(max_corrections):
             e = p - self.grasp_point()
@@ -153,7 +166,9 @@ class ArmMixin:
             self.calibrate()
             dx, ext, lift = self.ik(p)
             self._check_limits("target", p, ext, lift)
-            self.send({"wrist_extension": float(ext), "joint_lift": float(lift)}, duration=1.0)
+            fix = {k: float(v) for k, v in (("wrist_extension", ext), ("joint_lift", lift)) if not self._at({k: v})}
+            if fix:
+                self.send(fix, duration=1.0)
             self.move_base_by(dx)
         return float(np.linalg.norm(p - self.grasp_point()))
 
@@ -274,9 +289,15 @@ class ArmMixin:
             q = min(z, q + self.LIFT_CHUNK)
             self.send({"joint_lift": q})
 
+    CLEAR_LIFT_START = 0.50  # lift for the first wrist turn, before base_clear_lift is measured (~0.35)
+
     def work_pose(self):
-        self._raise_clear()
-        self.send({"joint_lift": 0.98, "joint_wrist_pitch": PITCH_DOWN, "joint_wrist_yaw": 0.0, "joint_wrist_roll": self.roll,
+        """Wrist down, lift high enough to turn it: the top of the mast, or clear_lift on the floor
+        (CalibrateReach sets CLEAR_LIFT_START first: three chunked raises to the top were ~5 s)."""
+        lift = 0.98 if self.clear_lift is None else self.clear_lift
+        self._raise_clear(lift)
+        self.send({"joint_lift": max(lift, self.joint("joint_lift")), "joint_wrist_pitch": PITCH_DOWN,
+                   "joint_wrist_yaw": 0.0, "joint_wrist_roll": self.roll,
                    "joint_head_pan": -1.57, "joint_head_tilt": -0.9}, duration=1.5)
         self.pitch = PITCH_DOWN
         self.calibrate()
