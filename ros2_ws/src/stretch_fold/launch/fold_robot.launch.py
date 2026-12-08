@@ -54,7 +54,7 @@ ARGS = {
     # lab the robot's cables trail behind/right of the base (operator, 2026-12-02). auto | forward | backward
     "bottom_route": "forward",
     "side_standoff": "0.25",  # m from the base centre to the cloth at the side stance
-    "stance_gap": "0.05",  # m left between the base's side and the cloth it sees, once at a stance
+    "stance_gap": "0.08",  # m left between the base's side and the cloth it sees, once at a stance
     "last_grip_roll": "1.5708",  # rad: wrist roll for the last fold (the fingers grip the other way); 0 = off
     "lay_height_ratio": "0.3",  # carry peak / half the carry distance (lower = flatter folds)
     "pickup_lift": "0.02",  # m straight up after the pinch, before the carry

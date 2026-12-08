@@ -216,8 +216,9 @@ def plan_triangle(L, inset=0.015, overshoot=0.03):
          armpit-shoulder line.
     3-4. Each hem corner up and in at 45 degrees to the centre line, half the hem width above
          the hem: the two flaps make a triangle with its tip at the hem centre.
-    5.   The tip up to `overshoot` past the shoulder line (the collar), so it lies on top of the
-         collar, not tucked under it.
+    5.   The tip up so the point gripped (`inset` in from it) lands `overshoot` past the top of
+         the collar (the collar_center landmark, or the shoulder line if it is lower), so the
+         tip lies on top of the collar, not tucked under it.
     6.   The middle of the left edge all the way over onto the right edge (fold line: the centre
          line).
 
@@ -242,7 +243,10 @@ def plan_triangle(L, inset=0.015, overshoot=0.03):
         steps.append({"label": f"{i + 1}/6 {'Left' if i == 0 else 'Right'} sleeve over", "grasp": grasp,
                       "anchor": end, "fold": i, "stance": "front"})
     h = 0.5 * W  # 45 degrees: the corners meet half the hem width above the hem
-    f = 0.5 * (H + overshoot)  # the tip (at the hem centre) lands at 2 f = H + overshoot
+    # The collar's top edge stands ~3 cm above the shoulder line: a tip aimed 3 cm past the shoulders
+    # landed at the collar, and the gripped point (inset in from the tip) below it (run 20261208).
+    top = max(H, float((P["collar_center"] - c) @ v)) if "collar_center" in P else H
+    f = 0.5 * (top + overshoot + inset)  # the grasp (inset up from the tip) lands at 2 f - inset = top + overshoot
     mid = 0.5 * (f + H)  # half way up what is left after step 5
     folds += [
         (at(0, 0), at(-h, h), at(-0.5 * W, 0)),
