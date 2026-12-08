@@ -174,7 +174,22 @@ class FoldTask(LookMixin, ReachMixin, StanceMixin, HeadingMixin, RegistrationMix
                                 "stance": s.get("stance", "front")} for s in self.steps],
                 folds=[[a, b, f] for a, b, f in self.folds])
         self._save()
-        return self.front_clearance_ok() and self.plan_in_reach()
+        return all([self.front_clearance_ok(), self.plan_in_reach(), self.route_clearance_ok()])
+
+    def route_clearance_ok(self):
+        """The move to the far stance, checked on the shirt as the front folds will leave it, before
+        the first fold: its first leg runs along the line the robot parked on, which no standoff can
+        move, so a shirt too near it stops here with one message instead of at Reposition."""
+        if self.side is None or self.side.get("cloud_front") is None:
+            return True
+        problems = self.side_clearance(self.side["cloud_front"])
+        if not problems:
+            return True
+        self.ev("route_clearance", problems=problems)
+        self.log.error(f"the drive around the shirt would pass the folded shirt closer than "
+                       f"{100 * self.base_cloth_clearance:.0f} cm ({'; '.join(problems)}): move the shirt a few cm away "
+                       "from the robot (or clear the floor past its ends) and run again")
+        return False
 
     def _save(self):
         if not self.out:

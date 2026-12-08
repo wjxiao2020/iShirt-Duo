@@ -18,6 +18,7 @@ class ReachMixin:
         io = self.io
         io.clear_lift = io.CLEAR_LIFT_START
         io.work_pose()
+        self.ev("gantry_offset", pitch=PITCH_DOWN, off=io.offs[PITCH_DOWN])  # for replay's plan check
         # Measured with the wrist down; None without a URDF: the arm then turns at the top as before.
         io.clear_lift = io.measure_base_clear_lift(self.base_clearance)
         if self.jaw_roll_on:
