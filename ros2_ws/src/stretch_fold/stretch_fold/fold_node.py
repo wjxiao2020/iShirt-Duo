@@ -108,13 +108,14 @@ class FoldNode(Node):
         # far_stance:=bottom: which end of the shirt to drive around: "forward" (ahead of the base; in
         # the lab the robot's cables trail behind/right of it, operator 2026-12-02) | "backward" | "auto"
         dp("bottom_route", "forward")
-        dp("side_standoff", 0.25)  # m from the base centre to the nearest cloth at the side stance
-        # m: the gap the stances and routes aim for between the base's side (or its corner while
-        # turning) and the cloth. The side stance kept 4 cm and the base drove onto the shirt after
-        # Reposition (run 20261202-111505).
+        # m from the base centre to the nearest cloth at the side / bottom stance: at least the base's
+        # side (0.18) + base_cloth_clearance; a smaller value is raised to that (side_standoff_min)
+        dp("side_standoff", 0.28)
+        # m: the gap every stance, route and carry drive keeps between the base's side (or its corner
+        # while turning) and the cloth; a plan that cannot keep it stops and says what to move. The
+        # side stance kept 4 cm and the base drove onto the shirt after Reposition (run 20261202-111505).
         dp("base_cloth_clearance", 0.08)
-        # m: the least gap a drive may actually leave (0: not over the cloth). Below
-        # base_cloth_clearance a stance or route is still taken, with a tight_clearance warning.
+        # m: the least gap a correction drive onto an arrived-at stance may leave (0: not over the cloth)
         dp("base_cloth_margin", 0.0)
         # Shirt laid past the arm's reach from where the robot parked: drive toward it, just enough.
         dp("approach", True)

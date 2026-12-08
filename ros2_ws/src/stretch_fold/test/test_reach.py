@@ -80,7 +80,8 @@ def _task(pitches=(DOWN, FWD)):
     t._cloud = lambda: np.zeros((0, 2))
     t.record_gripper_frame = lambda *a: None
     t.vision_reference = lambda *a: None
-    for name in ("_reaches", "pitch_for", "step_pitches", "grasp_z", "place_goal"):
+    t.base_keepout = lambda: 0.0
+    for name in ("_reaches", "_out", "pitch_for", "step_pitches", "grasp_z", "place_goal"):
         setattr(t, name, getattr(FoldTask, name).__get__(t))
     return t
 
@@ -167,6 +168,7 @@ def _gantry(off_y=-0.115, off_z=-0.142, ext=0.30, lift=0.40):
     io = object.__new__(StretchIO)
     io.pitch, io.offs, io.ext_max, io.lift_range = DOWN, {DOWN: np.array([0.0, off_y, off_z])}, 0.52, (0.1, 1.09)
     io._base_frame = lambda p: np.asarray(p, float)
+    io.base_xy_yaw = lambda: np.zeros(3)
     q = {"wrist_extension": ext, "joint_lift": lift}
     io.joint = lambda name: q[name]
     io.sent = []
@@ -205,3 +207,13 @@ def test_moves_past_the_limits_raise_instead_of_clipping():
     with pytest.raises(Unreachable):
         io.glide_plan(np.array([0.0, -(0.115 + 0.525), 0.30]))
     assert io.sent == []
+
+
+def test_place_goal_stays_off_the_base():
+    # F4: a flap laid nearer the base than its side + base_cloth_clearance lands against it.
+    t = _task(pitches=(DOWN,))
+    t.base_keepout = lambda: 0.26
+    goal = t.place_goal(np.array([0.0, -0.40]), np.array([0.0, -0.27]), np.array([0.0, -0.25]), DOWN, 0.03)
+    assert goal is not None and -goal[1] >= 0.26 - 1e-9
+    assert t.place_goal(np.array([0.0, -0.40]), np.array([0.0, -0.18]), np.array([0.0, -0.16]), DOWN, 0.03) is None
+    assert not t._reaches(np.array([0.0, -0.20]), DOWN) and t._reaches(np.array([0.0, -0.30]), DOWN)

@@ -21,6 +21,7 @@ def _task(far_y):
     t.check_reach = lambda k: -steps[k]["grasp"][1] <= 0.776
     t.reach_planned = t.check_reach
     t.side, t.skipped_steps = None, set()
+    t.base_keepout = lambda: 0.26
     t.later_side_step = lambda k: FoldTask.later_side_step(t, k)
     for name in ("spans", "grasp_z"):
         setattr(t, name, getattr(FoldTask, name).__get__(t))

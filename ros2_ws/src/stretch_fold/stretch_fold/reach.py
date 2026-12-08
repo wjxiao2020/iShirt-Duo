@@ -30,9 +30,9 @@ class ReachMixin:
     def spans(self):
         """[(near, far)] per measured wrist pitch: how far out from the base centre (on the arm side)
         the grasp centre reaches, REACH_MARGIN inside the extension limits (the reach model of
-        StretchIO.reachable). A pitch whose lift cannot bring the grasp centre down to grasp height
-        is left out."""
-        io, z = self.io, self.grasp_z(1)
+        StretchIO.reachable) and no nearer than base_keepout. A pitch whose lift cannot bring the
+        grasp centre down to grasp height is left out."""
+        io, z, keep = self.io, self.grasp_z(1), self.base_keepout()
         out = []
         for pt in self.pitches:
             if pt not in io.offs:
@@ -40,7 +40,7 @@ class ReachMixin:
             off = io.offs[pt]
             if not io.lift_range[0] <= z - off[2] <= io.lift_range[1]:
                 continue
-            out.append((EXT_MIN + REACH_MARGIN - off[1], io.ext_max - REACH_MARGIN - off[1]))
+            out.append((max(EXT_MIN + REACH_MARGIN - off[1], keep), io.ext_max - REACH_MARGIN - off[1]))
         return out
 
     @staticmethod
@@ -136,10 +136,14 @@ class ReachMixin:
         self.log.error(f"out of reach: {'; '.join(labels)}. Farthest point {far:.2f} m out{closer} and run again")
         return False
 
+    def _out(self, xy):
+        """How far out from the base centre, on the arm side, xy lies (the base where it is now)."""
+        return float(-G.to_frame(np.atleast_2d(np.asarray(xy, float)), self.io.base_xy_yaw())[0, 1])
+
     def _reaches(self, xy, pitch):
         """Can the gripper at this wrist pitch pinch a single layer at xy (StretchIO.reachable at the
-        real grasp height, so the lift's low limit counts)?"""
-        return self.io.reachable(np.r_[xy, self.grasp_z(1)], pitch=pitch)
+        real grasp height, so the lift's low limit counts), base_keepout or more from the base?"""
+        return self._out(xy) >= self.base_keepout() - 1e-9 and self.io.reachable(np.r_[xy, self.grasp_z(1)], pitch=pitch)
 
     def pitch_for(self, *xys):
         """First wrist pitch (pointing down, then reach_pitch) that reaches all of these points; None if none does."""

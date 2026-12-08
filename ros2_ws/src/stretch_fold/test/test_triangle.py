@@ -441,17 +441,28 @@ def test_stance_points_are_the_steps_still_to_do_there():
     assert len(t.stance_points("side")) == 2 * (len(ks) - 1)
 
 
-def test_a_route_under_the_aimed_clearance_but_clear_of_the_cloth_still_drives():
+def test_a_route_under_the_clearance_stops_with_one_message():
+    # F4: base_cloth_clearance is a gate, not an aim: no stance whose route keeps it, no drive.
     t, io = _task()
     t.skipped_steps = set()
     t.realigned_folds = len(t.folds_done)
-    seen = []
-    t.ev = lambda kind, **d: seen.append(kind)
-    # 3 cm from the base's side wherever it stands: short of base_cloth_clearance, not on the cloth.
+    errors = []
+    t.log.error = lambda msg: errors.append(msg)
     t.side_clearance = lambda cloud, clearance=None: [] if (clearance is not None and clearance <= 0.03) \
         else ["cloth 0.03 m from the base's side"]
-    assert t.reposition() is True
-    assert "tight_clearance" in seen
+    assert t.reposition() is False
+    assert not [c for c in io.calls if c[0] in ("to_x", "rotate", "by")]
+    assert len(errors) == 1 and "clear the floor around the shirt" in errors[0]
+
+
+def test_a_stance_too_close_to_the_cloth_is_refused():
+    t, io = _task()
+    t.base_cloth_clearance = 0.08
+    t.side = G.side_stance(t._cloud(), np.array([1.0, 0.0]), 0.20)  # base side 3 cm off the cloth
+    assert any("standoff" in p for p in t.side_clearance(t._cloud()))
+    t.far_stance, t.bottom_route = "bottom", "auto"
+    t.side = t.away_stance(t._cloud(), standoff=0.20)
+    assert any("standoff" in p for p in t.side_clearance(t._cloud()))
 
 
 def test_a_small_separate_blob_is_not_the_shirt():

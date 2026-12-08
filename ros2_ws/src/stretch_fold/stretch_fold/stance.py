@@ -35,9 +35,9 @@ class StanceMixin:
         # Toward the shirt is the arm side (-y of the base).
         toward = yaw - math.pi / 2
         end = (bx + d * math.cos(toward), by + d * math.sin(toward))
-        turn_r = self.base_geom()[1] + self.cloth_margin()
-        problems = G.route_problems(self.flat_pts, (bx, by), [(bx, by), end], end, self.base_half_width,
-                                    turn_r, self.cloth_margin())
+        c = self.base_cloth_clearance
+        turn_r = self.base_geom()[1] + c
+        problems = G.route_problems(self.flat_pts, (bx, by), [(bx, by), end], end, self.base_half_width, turn_r, c)
         if (np.linalg.norm(self.flat_pts - end, axis=1) < turn_r).any():
             problems.append("cloth inside the turn there")
         self.ev("approach", shortfall=d, farthest_m=float(out.max()), reach_m=reach, end=end, problems=problems)
@@ -53,7 +53,9 @@ class StanceMixin:
     def front_clearance_ok(self):
         """The base drives along the shirt for the front steps (a carry along the base is a drive):
         no cloth within base_cloth_clearance of the base's side over the stretch of floor it drives
-        across. Otherwise stop and say how far to move the shirt away."""
+        across. Otherwise stop with one message: how far to move the shirt away, and whether the arm
+        still reaches it then. (Stepping the base out instead means turning in place, whose corner
+        sweeps 0.34 m: over a shirt this close.)"""
         fp = self.io.base_footprint() or {"x_min": -self.base_geom()[1], "x_max": self.base_geom()[1]}
         hw = self.base_half_width
         bx, by, _ = self.io.base_xy_yaw()
@@ -74,13 +76,19 @@ class StanceMixin:
             return True
         gap = float(np.min(np.abs(cloth[:, 1] - by))) - hw
         self.ev("front_clearance", gap=gap, needs=self.base_cloth_clearance, drive_x=[lo, hi])
-        if gap >= self.base_cloth_clearance:
+        if gap >= self.base_cloth_clearance - 1e-3:
             return True
-        if gap >= self.cloth_margin():
-            self._tight("front drive", [f"cloth {gap:.2f} m from the base's side"])
-            return True
-        self.log.error(f"the shirt is under the base where it drives ({100 * gap:.0f} cm from its side): "
-                       f"move the shirt {100 * (self.cloth_margin() - gap) + 1:.0f} cm away from the robot and run again")
+        move = self.base_cloth_clearance - gap + 0.01
+        where = "under the base" if gap < 0 else f"{100 * gap:.0f} cm from the base's side"
+        ends = [hi_ for _, hi_ in self.spans()]
+        front = [st for st in self.steps if st.get("stance") not in ("side", "side2")]
+        pts = [p_ for st in front for p_ in (st["grasp"], G.target_for(st["grasp"], self.folds[st["fold"]]))]
+        far = float(np.max(-G.to_frame(np.array(pts), (bx, by, self.io.base_xy_yaw()[2]))[:, 1])) if pts else 0.0
+        then = "" if not ends or far + move <= max(ends) else \
+            (f"; the sleeves are then {100 * (far + move - max(ends)):.0f} cm past the arm's reach, so lay the shirt "
+             "with its sleeves folded nearer the body")
+        self.log.error(f"the shirt is {where} where it drives (needs {100 * self.base_cloth_clearance:.0f} cm): "
+                       f"move the shirt {100 * move:.0f} cm away from the robot and run again{then}")
         return False
 
     def base_geom(self):
@@ -147,6 +155,9 @@ class StanceMixin:
         sp, problems = self.side, []
         (tx, ty), (px, py, yaw) = sp["turn"], sp["pose"]
         bx, by, _ = self.io.base_xy_yaw()
+        # The stance's own drive line (the carries drive along it): the standoff from the nearest cloth.
+        if sp.get("standoff", self.side_standoff) < self.base_half_width + c - 1e-6:
+            return [f"standoff {sp.get('standoff', self.side_standoff):.2f} m too small for the base"]
         if sp.get("kind") == "bottom":
             # Around the nearer end of the shirt, else the other one (run 20261202-122652: an
             # unfolded sleeve lay 2 cm off the drive line past the +x end).
@@ -171,21 +182,18 @@ class StanceMixin:
         turn_r = self.base_geom()[1] + c
         if d < turn_r:
             problems.append(f"cloth {d:.2f} m from the turn point (needs {turn_r:.2f})")
-        # 3. Along the new drive line: the standoff from the nearest cloth.
-        if sp.get("standoff", self.side_standoff) < self.base_half_width + c - 1e-6:
-            problems.append(f"standoff {sp.get('standoff', self.side_standoff):.2f} m too small for the base")
         return problems
 
     def cloth_margin(self):
-        """The least gap the base may pass the cloth by: base_cloth_margin (default 0, i.e. not
-        over it). base_cloth_clearance is only what the stance and route aim for."""
+        """The least gap a correction drive onto a stance already chosen may pass the cloth by
+        (_stance_fix): base_cloth_margin (default 0, i.e. not over it). Stances and routes are
+        chosen with base_cloth_clearance."""
         return getattr(self, "base_cloth_margin", 0.0)
 
-    def _tight(self, where, problems):
-        self.log.warn(f"{where}: less than {100 * self.base_cloth_clearance:.0f} cm between the base and the cloth "
-                      "(" + "; ".join(problems) + "); clear of it, so driving on")
-        self.ev("tight_clearance", where=where, problems=problems, aim=self.base_cloth_clearance,
-                margin=self.cloth_margin())
+    def base_keepout(self):
+        """Nearest a grasp or place point may be to the base centre (on the arm side): its side
+        plus base_cloth_clearance. Cloth laid closer ends up against or under the base."""
+        return self.base_half_width + self.base_cloth_clearance
 
     STANDOFF_STEP = 0.02  # m: how much farther out each retry of a blocked stance stands
 
@@ -221,12 +229,9 @@ class StanceMixin:
         # is for stay in reach (run 20261207-164208 stopped over 1 cm on its one try).
         skipped = getattr(self, "skipped_steps", set())
         todo = [k for k, st in enumerate(self.steps) if st.get("stance") == "side" and k not in skipped]
-        # base_cloth_clearance is the aim, not a gate: the nearest stance that meets it while the
-        # steps stay in reach; else the nearest whose route clears the cloth at all (cloth_margin).
-        rejected, standoff, fallback = [], float(sp.get("standoff", self.side_standoff)), None
+        # base_cloth_clearance is a gate: the nearest stance that meets it while the steps stay in reach.
+        rejected, standoff = [], float(sp.get("standoff", self.side_standoff))
         while True:
-            if fallback is None and not self.side_clearance(cloud, self.cloth_margin()):
-                fallback = sp
             problems = self.side_clearance(cloud)
             if not problems:
                 break
@@ -243,17 +248,13 @@ class StanceMixin:
                 rejected.append(f"standoff {standoff:.2f} m: {far} out of reach")
                 break
             sp = self.side = nxt
-        if problems and fallback is not None:
-            sp = self.side = fallback
-            self.side_clearance(cloud, self.cloth_margin())  # its route, chosen at the margin
-            self._tight("reposition", problems)
-            problems = []
         self.ev("reposition_start", pose=sp["pose"], turn=sp["turn"], problems=problems,
                 standoff=float(sp.get("standoff", standoff)), rejected=rejected)
         if problems:
-            problems = rejected[-3:]
-            where = "beyond the shirt's hem" if sp.get("kind") == "bottom" else "to the shirt's side"
-            self.log.error(f"reposition: not enough room to move {where}: " + "; ".join(problems))
+            where = "beyond the shirt's hem" if sp.get("kind") == "bottom" else "at the shirt's side"
+            self.log.error(f"reposition: no stance {where} keeps the base {100 * self.base_cloth_clearance:.0f} cm "
+                           "off the cloth with the steps still in reach: clear the floor around the shirt "
+                           "(or lay it nearer the robot) and run again. Tried: " + "; ".join(rejected[-3:]))
             return False
         return self._move_to_stance(sp)
 
@@ -269,7 +270,7 @@ class StanceMixin:
         _, u, _, _, _ = G.shirt_axes(self.landmarks)
         lim = self._side_limits("side2")
         todo = [k for k, st in enumerate(self.steps) if st.get("stance") == "side2" and k not in self.skipped_steps]
-        sp, problems, rejected, fallback = None, ["no standoff tried"], [], None
+        sp, problems, rejected = None, ["no standoff tried"], []
         # Nearest standoff first; a farther one only while the steps this stance is for stay in
         # reach. Run 20261207-161739 stepped out to 0.63 m (every nearer standoff failed a clearance
         # check, which went unlogged) and then stood with the tip 0.98 m out: a 1.5 m drive for
@@ -285,17 +286,10 @@ class StanceMixin:
                 problems = [f"standoff {standoff:.2f} m: {far} out of reach"]
                 rejected.append(problems[0])
                 break
-            if fallback is None and not self.side_clearance(cloud, self.cloth_margin()):
-                fallback = sp
             problems = self.side_clearance(cloud)
             if not problems:
                 break
             rejected.append(f"standoff {standoff:.2f} m: " + "; ".join(problems))
-        if problems and fallback is not None:  # clear of the cloth, just not by base_cloth_clearance
-            sp = self.side = fallback
-            self.side_clearance(cloud, self.cloth_margin())
-            self._tight("reposition to the side", problems)
-            standoff, problems = sp.get("standoff", standoff), []
         self.ev("reposition_start", pose=sp["pose"], turn=sp["turn"], problems=problems, second=True,
                 standoff=float(standoff), rejected=rejected)
         if problems:

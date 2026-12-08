@@ -32,14 +32,14 @@ class StepMixin:
     REACH_STEP = 0.005
 
     def place_goal(self, grasp_xy, target_xy, goal, pitch, z):
-        """The place point the arm can actually reach at `pitch`: the overshoot goal if it is in
-        reach, else the farthest point back along goal -> target -> grasp that is, up to
+        """The place point the arm can actually reach at `pitch` (and base_keepout or more from the
+        base: a flap laid closer goes against the base): the overshoot goal if it is in reach, else the farthest point back along goal -> target -> grasp that is, up to
         PLACE_SHORT_MAX short of the target. None if even that is out of reach.
         Run 141120: the reach check passed the target, the 2 cm overshoot past it needed
         extension 0.532 (> 0.52 + 0.01), the glide raised mid-carry and the sleeve dropped. A place
         point placed short is logged (place_clipped), never silent."""
         grasp_xy, target_xy, goal = (np.asarray(v, float) for v in (grasp_xy, target_xy, goal))
-        ok = lambda xy: self.io.reachable(np.r_[xy, z], pitch=pitch)
+        ok = lambda xy: self._out(xy) >= self.base_keepout() - 1e-9 and self.io.reachable(np.r_[xy, z], pitch=pitch)
         if ok(goal):
             return goal
         over = float(np.linalg.norm(goal - target_xy))

@@ -23,19 +23,38 @@ def _stance_task(ext_max=0.75, clearance=0.08):
 
 
 def test_real_clearance_refuses_a_collar_at_0_20():
-    """A collar 0.20 m out leaves 2 cm between the base's side (0.18) and the cloth: under the
-    8 cm aimed for, but clear of it, so it drives on with a tight_clearance warning. Only a shirt
-    under the base's path stops the run."""
+    """F4: base_cloth_clearance is a gate. A collar 0.20 m out leaves 2 cm between the base's side
+    (0.18) and the cloth: the plan stops with how far to move the shirt."""
     t, io = _stance_task(ext_max=0.75)
-    errors, seen = [], []
+    errors = []
     t.log.error = lambda msg: errors.append(msg)
-    t.ev = lambda kind, **d: seen.append(kind)
     io.base_xy_yaw = lambda: (0.0, 0.0, 0.0)
     io.base_footprint = lambda: {"x_min": -0.29, "x_max": 0.06, "half_width": 0.18, "turn_radius": 0.34}
-    assert t.front_clearance_ok() is True and "tight_clearance" in seen
-    t.flat_pts = t.flat_pts + [0.0, 0.05]  # 5 cm toward the robot: 3 cm under the base
     assert t.front_clearance_ok() is False
-    assert "move the shirt 4 cm away from the robot" in errors[-1]
+    assert "2 cm from the base's side" in errors[-1] and "move the shirt 7 cm away from the robot" in errors[-1]
+    assert "past the arm's reach" not in errors[-1]
+    t.flat_pts = t.flat_pts + [0.0, -0.065]  # moved as asked
+    assert t.front_clearance_ok() is True
+
+
+def test_front_clearance_says_when_moving_away_puts_the_sleeves_past_reach():
+    t, io = _stance_task(ext_max=0.25)  # reaches 0.34 m out; the sleeve place points are 0.35 m out
+    errors = []
+    t.log.error = lambda msg: errors.append(msg)
+    io.base_xy_yaw = lambda: (0.0, 0.0, 0.0)
+    io.base_footprint = lambda: {"x_min": -0.29, "x_max": 0.06, "half_width": 0.18, "turn_radius": 0.34}
+    assert t.front_clearance_ok() is False
+    assert "past the arm's reach" in errors[-1]
+
+
+def test_side_standoff_default_keeps_the_clearance():
+    import inspect
+    from stretch_fold import fold_node
+    src = inspect.getsource(fold_node.FoldNode.__init__)
+    standoff = float(src.split('dp("side_standoff", ')[1].split(")")[0])
+    clearance = float(src.split('dp("base_cloth_clearance", ')[1].split(")")[0])
+    half_width = 0.1815  # stretch-se3-3134's URDF base (RM.base_footprint)
+    assert standoff >= half_width + clearance
 
 
 # ---- far_stance:=bottom: steps out of reach from the front are folded from beyond the hem
