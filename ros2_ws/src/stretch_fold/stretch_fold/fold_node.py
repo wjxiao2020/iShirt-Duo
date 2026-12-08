@@ -41,7 +41,7 @@ from rclpy.node import Node
 from rclpy.time import Time
 from sensor_msgs.msg import Image
 
-from stretch_fold import repo_root
+from stretch_fold import config, repo_root
 from stretch_fold import view as V
 from stretch_fold.robot_io import StretchIO
 from stretch_fold.task import FoldTask
@@ -51,112 +51,9 @@ from stretch_fold.tree import build_tree
 class FoldNode(Node):
     def __init__(self):
         super().__init__("stretch_fold")
-        dp = self.declare_parameter
-        # Defaults are the real robot's floor setup: `ros2 run stretch_fold fold_node` alone folds
-        # the same way as fold_robot.launch.py.
-        # ---- frames and topics (stretch_driver, d435i, d405)
-        dp("plan_frame", "odom")
-        dp("base_frame", "base_link")
-        dp("grasp_frame", "link_grasp_center")
-        dp("joint_states_topic", "/stretch/joint_states")
-        dp("odom_topic", "/odom")
-        dp("imu_topic", "/imu_mobile_base")
-        dp("mode_topic", "/mode")
-        dp("homed_topic", "/is_homed")
-        dp("runstop_topic", "/is_runstopped")
-        dp("image_topic", "/camera/color/image_raw")
-        dp("camera_info_topic", "/camera/color/camera_info")
-        dp("aligned_depth_topic", "/camera/aligned_depth_to_color/image_raw")
-        dp("gripper_depth_topic", "/gripper_camera/depth/image_rect_raw")
-        dp("gripper_depth_info_topic", "/gripper_camera/depth/camera_info")
-        dp("driver_state_wait", 3.0)  # s to wait for the driver's state flags before the first goal
-        # Reposition's turns: "imu" closes them on the base gyro (odometry's heading misses the
-        # wheels' slip on carpet) and falls back to odometry without one | "odom"
-        dp("turn_heading", "imu")
-        # ---- robot
-        dp("arm_extension_max", 0.52)
-        dp("lift_range", [0.1, 1.09])
-        dp("gripper_joint", "joint_gripper_finger_left")
-        dp("gripper_open", 0.5)
-        dp("gripper_closed", -0.3)
-        # Wrist pitch (rad) for steps beyond the wrist-down reach (grasp centre 0.12-0.64 m out from
-        # the base centre; -1.05 reaches 0.25-0.77 m). -1.57 = wrist down only.
-        dp("reach_pitch", -1.05)
-        # Without a URDF only: base centre to its side, and the radius its corner sweeps turning in
-        # place (base_geom reads both from the URDF's base_link collision mesh: 0.18 / 0.34 m).
-        dp("base_half_width", 0.18)
-        dp("base_turn_radius", 0.34)
-        # m between the base top and the gripper's lowest point when the wrist turns down with the arm
-        # pulled in (floor looks); the lift for it comes from the URDF and TF (measure_base_clear_lift)
-        dp("base_clearance", 0.05)
-        # ---- surface and cloth
-        dp("table_z", 0.0)  # surface height (m): the floor
-        dp("layer_thickness", 0.002)  # one t-shirt layer
-        dp("shirt_min_iou", 0.6)  # reject landmark sets whose template fit is worse
-        # Mask pieces smaller than this fraction of the largest are not the shirt (tape, a sock, glare).
-        dp("blob_min_frac", 0.02)
-        # ---- looks
-        dp("front_look_target_y", -0.52)  # aim point (plan y) of the front look
-        # Lift height for the front look: the arm hangs in the camera's view, and the lower it is, the
-        # less of the cloth near the robot it hides (0.35 hid the hem on 2026-12-01).
-        dp("front_look_lift", 0.20)
-        # ---- plan and stances
-        dp("max_steps", 8)
-        # Steps out of reach from the front: "bottom" (drive around to beyond the hem; a fold may be
-        # split across the move) or "side" (the shirt's -x side; a fold moves as a whole).
-        dp("far_stance", "bottom")
-        # far_stance:=bottom: which end of the shirt to drive around: "forward" (ahead of the base; in
-        # the lab the robot's cables trail behind/right of it, operator 2026-12-02) | "backward" | "auto"
-        dp("bottom_route", "forward")
-        # m from the base centre to the nearest cloth at the side / bottom stance: at least the base's
-        # side (0.18) + base_cloth_clearance; a smaller value is raised to that (side_standoff_min)
-        dp("side_standoff", 0.28)
-        # m: the gap every stance, route and carry drive keeps between the base's side (or its corner
-        # while turning) and the cloth; a plan that cannot keep it stops and says what to move. The
-        # side stance kept 4 cm and the base drove onto the shirt after Reposition (run 20261202-111505).
-        dp("base_cloth_clearance", 0.08)
-        # m: the least gap a correction drive onto an arrived-at stance may leave (0: not over the cloth)
-        dp("base_cloth_margin", 0.0)
-        # Shirt laid past the arm's reach from where the robot parked: drive toward it, just enough.
-        dp("approach", True)
-        # Before each grasp after a fold, re-find the step's anchor, target and fold line on the cloth as
-        # it looks now (refind.py) instead of trusting the fold model's prediction of the folded shape
-        dp("refind", True)
-        # ---- grasp, carry, place
-        # Roll the wrist so the jaws close across the edge (geometry.plan_triangle close_dir), checked
-        # at start-up (StretchIO.measure_jaw); false: roll 0, the jaws close along the base heading
-        dp("jaw_roll", True)
-        dp("jaw_roll_max_forward", 20.0)  # deg: |roll| limit at the forward wrist pitch (a fingertip hangs low)
-        dp("grasp_dz", 0.0)  # grasp-centre height above the cloth top (m); -0.005 rammed the floor
-        dp("grasp_miss_m", 0.02)
-        dp("hover_floor", 0.06)  # m: grasp-centre height above the floor for approaching and leaving a grasp/place
-        dp("overshoot", 0.02)
-        dp("place_height", 0.025)
-        dp("pickup_lift", 0.02)  # m straight up after the pinch, before the carry
-        dp("lay_height_ratio", 0.3)  # carry peak / half the carry distance (lower = flatter folds)
-        dp("lift_frac", 0.55)  # carry height / travel when the wrist pitch turns mid-carry (flat path)
-        # ---- grasp check (off by default: ~8-10 s a grasp)
-        # "gripper_pos": lift grasp_check_lift after the pinch and check (grasp_vision); a miss lets go,
-        # re-perceives and retries | "none"
-        dp("grasp_check", "none")
-        dp("grasp_check_lift", 0.10)  # 5 cm left the fingertips too close to the floor for the camera
-        dp("grasp_held_margin", 0.005)  # finger-joint units above empty close that count as cloth
-        dp("pinch_calibration", True)  # the first held grasp sets the threshold (else grasp_held_margin)
-        dp("pinch_margin_frac", 0.5)  # calibrated threshold = this fraction of the first held grasp's reading
-        dp("pinch_min_delta", 0.002)  # rad: threshold before calibration, and the floor after it
-        # "require": the gripper camera decides (cloth hides the surface under the fingers) | "log" | "none"
-        dp("grasp_vision", "none")
-        dp("vision_radius", 0.06)  # m around the grasp centre (horizontal): the surface looked at under the gripper
-        # Surface area (of the ~113 cm2 looked at) hidden after the lift that counts as held. Held
-        # sleeves hide much more (cloth bunched at the fingers); depth noise on an empty lift a few cm2.
-        dp("vision_min_area_cm2", 10.0)
-        # ---- run record (runlog.py); meta_* describe the physical setup
-        dp("out_dir", "")
-        dp("record", True)
-        dp("meta_shirt", "")
-        dp("meta_surface", "")
-        dp("meta_operator", "")
-        dp("meta_notes", "")
+        # Defaults are the real robot's floor setup (config.FoldConfig).
+        for name, default in config.defaults().items():
+            self.declare_parameter(name, default)
         if self.get_parameter("out_dir").value:
             pathlib.Path(self.get_parameter("out_dir").value).mkdir(parents=True, exist_ok=True)
         self.io = StretchIO(self)

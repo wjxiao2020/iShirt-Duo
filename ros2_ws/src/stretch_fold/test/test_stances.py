@@ -47,16 +47,6 @@ def test_front_clearance_says_when_moving_away_puts_the_sleeves_past_reach():
     assert "past the arm's reach" in errors[-1]
 
 
-def test_side_standoff_default_keeps_the_clearance():
-    import inspect
-    from stretch_fold import fold_node
-    src = inspect.getsource(fold_node.FoldNode.__init__)
-    standoff = float(src.split('dp("side_standoff", ')[1].split(")")[0])
-    clearance = float(src.split('dp("base_cloth_clearance", ')[1].split(")")[0])
-    half_width = 0.1815  # stretch-se3-3134's URDF base (RM.base_footprint)
-    assert standoff >= half_width + clearance
-
-
 # ---- far_stance:=bottom: steps out of reach from the front are folded from beyond the hem
 
 def _bottom_task(ext_max=0.55):

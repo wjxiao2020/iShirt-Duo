@@ -32,6 +32,7 @@ from launch.event_handlers import OnProcessExit
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
+from stretch_fold.config import tunable
 from stretch_fold.recording import bag_process, new_run_dir
 
 # Launch-only arguments.
@@ -50,16 +51,11 @@ ARGS = {
     "notes": "",
 }
 
-# Node parameters that can be overridden from the command line ("" = the node's default), with the
-# type the node declares them as (ROS refuses 0 for a float parameter).
+# Node parameters that can be overridden from the command line ("" = the node's default): the
+# tunable fields of config.FoldConfig, cast to the type the node declares them as (ROS refuses 0
+# for a float parameter).
 _BOOL = lambda v: str(v).lower() == "true"
-TUNABLE = {
-    "table_z": float, "layer_thickness": float, "max_steps": int, "far_stance": str, "bottom_route": str,
-    "side_standoff": float, "base_cloth_clearance": float, "lay_height_ratio": float, "pickup_lift": float,
-    "front_look_lift": float, "grasp_dz": float, "reach_pitch": float, "approach": _BOOL, "refind": _BOOL,
-    "grasp_check": str, "grasp_check_lift": float, "grasp_held_margin": float, "pinch_calibration": _BOOL,
-    "grasp_vision": str, "jaw_roll": _BOOL, "jaw_roll_max_forward": float,
-}
+TUNABLE = {k: _BOOL if isinstance(v, bool) else type(v) for k, v in tunable().items()}
 
 
 def _gripper_camera():
