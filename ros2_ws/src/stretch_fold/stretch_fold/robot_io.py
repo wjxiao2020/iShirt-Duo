@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 from control_msgs.action import FollowJointTrajectory
 from cv_bridge import CvBridge
@@ -35,6 +37,7 @@ class StretchIO(DriverMixin, ArmMixin, CameraMixin):
         self.lift_range = tuple(p("lift_range").value)
         self.grip_joint = p("gripper_joint").value
         self.grip_open, self.grip_closed = p("gripper_open").value, p("gripper_closed").value
+        self.jaw_roll_max_forward = math.radians(p("jaw_roll_max_forward").value)
         cbg = ReentrantCallbackGroup()
         self.fjt = ActionClient(node, FollowJointTrajectory, "/stretch_controller/follow_joint_trajectory", callback_group=cbg)
         self.mode_srv = node.create_client(Trigger, "/switch_to_position_mode", callback_group=cbg)

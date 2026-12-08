@@ -22,6 +22,8 @@ class ReachMixin:
             self.log.info("grasp centre reach out from the base centre: " + ", ".join(
                 f"pitch {pp:.2f}: {a:.3f}-{b:.3f} m" for pp, (a, b) in spans.items()))
         io.work_pose()
+        if self.jaw_roll_on:
+            io.measure_jaw()
         io.measure_base_clear_lift(self.base_clearance)
         return True
 

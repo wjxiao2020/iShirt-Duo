@@ -98,7 +98,7 @@ def test_do_step_grasps_the_re_found_tip():
     events, seen = [], []
     t.ev = lambda kind, **d: events.append((kind, d))
     t.step_pitches = lambda g, tgt: (PITCH_DOWN, PITCH_DOWN)
-    t.pick_place = lambda grasp, tgt, label, low=False, measured=False: seen.append(np.asarray(grasp))
+    t.pick_place = lambda grasp, tgt, label, low=False, **kw: seen.append(np.asarray(grasp))
     planned = np.asarray(t.steps[4]["grasp"], float)
     before = observe("reference")  # the cloth before this step folds it
     t.n_obs = 0

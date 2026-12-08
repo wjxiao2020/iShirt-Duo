@@ -55,6 +55,7 @@ class FoldTask(LookMixin, ReachMixin, StanceMixin, HeadingMixin, RegistrationMix
         self.shirt_min_iou = p("shirt_min_iou")
         self.blob_min_frac, self.approach = p("blob_min_frac"), p("approach")
         self.refind_on = p("refind")
+        self.jaw_roll_on = p("jaw_roll")  # roll the jaws across the edge (StretchIO.measure_jaw / roll_jaws)
         self._refound = {}  # step index -> observation it was last re-found on
         self.skipped_steps = set()  # step indices do_step skipped (a flap too short to fold)
         self.obs_folds = 0  # len(folds_done) when last_obs was taken
@@ -182,6 +183,7 @@ class FoldTask(LookMixin, ReachMixin, StanceMixin, HeadingMixin, RegistrationMix
         doc = {
             "landmarks": {k: js(v) for k, v in getattr(self, "landmarks", {}).items()},
             "steps": [{"label": s["label"], "grasp": js(s["grasp"]), "fold": s["fold"], "stance": s.get("stance", "front"),
+                       **({"close_dir": js(s["close_dir"])} if s.get("close_dir") is not None else {}),
                        **({"required": True} if s.get("required") else {})} for s in self.steps],
             # After Reposition, landmarks/steps/folds are in the side-stance frame; reanchor_pose and
             # registration map the earlier (front) frame onto it.

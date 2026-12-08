@@ -58,7 +58,7 @@ TUNABLE = {
     "side_standoff": float, "base_cloth_clearance": float, "lay_height_ratio": float, "pickup_lift": float,
     "front_look_lift": float, "grasp_dz": float, "reach_pitch": float, "approach": _BOOL, "refind": _BOOL,
     "grasp_check": str, "grasp_check_lift": float, "grasp_held_margin": float, "pinch_calibration": _BOOL,
-    "grasp_vision": str,
+    "grasp_vision": str, "jaw_roll": _BOOL, "jaw_roll_max_forward": float,
 }
 
 

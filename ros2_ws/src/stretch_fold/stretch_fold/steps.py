@@ -52,9 +52,11 @@ class StepMixin:
                 return xy
         return None
 
-    def pick_place(self, grasp_xy, target_xy, label, kind="step", low=False):
+    def pick_place(self, grasp_xy, target_xy, label, kind="step", low=False, close_dir=None):
         """low=True grasps at single-layer height whatever the fold model predicts (used on the
-        retry after an empty grasp: a pinch closed above the cloth is the usual cause)."""
+        retry after an empty grasp: a pinch closed above the cloth is the usual cause). close_dir:
+        the plan-frame direction the jaws close along (across the edge), set at hover and held
+        through the carry and the release."""
         cell = self.grid[2] ** 2
         cloud = self._cloud()
         grasp_xy, target_xy = np.asarray(grasp_xy, float), np.asarray(target_xy, float)
@@ -110,10 +112,11 @@ class StepMixin:
         io.set_pitch(pitch)
         io.hold_heading()
         io.move_to(np.r_[grasp_xy, hover], tol=0.003)
+        roll = io.roll_jaws(close_dir)
         self.vision_reference(label, z_grasp)
         descent = io.lower_to(z_grasp, allow_contact=True)
         gc, b = io.grasp_point(), io.base_xy_yaw()
-        self.ev("at_grasp", step=label, planned=np.r_[grasp_xy, z_grasp], measured=gc, base=b, descent=descent)
+        self.ev("at_grasp", step=label, planned=np.r_[grasp_xy, z_grasp], measured=gc, base=b, descent=descent, roll=roll)
         self.log.info(f"{label}: at grasp, error {100*np.linalg.norm(gc[:2]-grasp_xy):.1f} cm xy / {100*(gc[2]-z_grasp):+.1f} cm z; "
                       f"base ({b[0]:.3f},{b[1]:.3f},{b[2]:.3f})")
         io.gripper(True)
@@ -225,6 +228,9 @@ class StepMixin:
         old = (np.asarray(st["anchor"], float), np.asarray(st["grasp"], float), self.folds[i])
         self._draw_refind(k, pred, obs, old, r)
         st["anchor"], st["grasp"], self.folds[i] = r["anchor"], r["grasp"], r["fold"]
+        if st.get("close_dir") is not None:  # the edge turned with the fold line
+            a = np.radians(r["turn_deg"])
+            st["close_dir"] = np.array([[np.cos(a), -np.sin(a)], [np.sin(a), np.cos(a)]]) @ np.asarray(st["close_dir"], float)
         self.ev("refind", step=st["label"], obs=self.n_obs, applied=True, how=r["how"],
                 anchor_cm=round(100 * r["anchor_moved"], 1), target_cm=round(100 * r["target_moved"], 1),
                 turn_deg=round(r["turn_deg"], 1), anchor=r["anchor"], grasp=r["grasp"],
@@ -365,7 +371,7 @@ class StepMixin:
                 low=post_lift_miss)
         if post_lift_miss:
             self.log.warn(f"{st['label']}: retrying at single-layer height")
-        self.pick_place(grasp, tgt, st["label"], low=post_lift_miss)
+        self.pick_place(grasp, tgt, st["label"], low=post_lift_miss, close_dir=st.get("close_dir"))
         f = st["fold"]
         if all(s["fold"] != f for s in self.steps[k + 1:]) and f not in self.folds_done:
             self.folds_done.append(f)

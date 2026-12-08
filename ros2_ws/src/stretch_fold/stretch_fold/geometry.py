@@ -155,10 +155,13 @@ def plan_triangle(L, inset=0.015, overshoot=0.03):
          line).
 
     Steps carry "stance": "front" (sleeves, from where the robot parks) or "side" (the rest,
-    after FoldTask.reposition has moved the robot to the shirt's -x side)."""
+    after FoldTask.reposition has moved the robot to the shirt's -x side), and "close_dir": the unit
+    vector (plan frame) the jaws close along, across the edge at the anchor (StretchIO.jaw_roll).
+    Closing along the edge instead pinches a fold of cloth, or nothing, between the finger pads."""
     P = {k: np.asarray(v, float) for k, v in L.items()}
     c, u, v, W, H = shirt_axes(P)
     at = lambda s, t: c + s * u + t * v
+    unit = lambda d: np.asarray(d, float) / max(float(np.linalg.norm(d)), 1e-9)
     # Sleeve "left/right" by plan-frame x (the perceived names flip with the shirt's orientation).
     sides = []
     for name in ("left", "right"):
@@ -173,7 +176,7 @@ def plan_triangle(L, inset=0.015, overshoot=0.03):
         grasp = end + min(inset, 0.5 * n) * d / max(n, 1e-9)
         folds.append((arm, sh, end))
         steps.append({"label": f"{i + 1}/6 {'Left' if i == 0 else 'Right'} sleeve over", "grasp": grasp,
-                      "anchor": end, "fold": i, "stance": "front"})
+                      "anchor": end, "fold": i, "stance": "front", "close_dir": unit(d)})
     h = 0.5 * W  # 45 degrees: the corners meet half the hem width above the hem
     f = 0.5 * (H + overshoot)  # the tip (at the hem centre) lands at 2 f = H + overshoot
     mid = 0.5 * (f + H)  # half way up what is left after step 5
@@ -183,18 +186,18 @@ def plan_triangle(L, inset=0.015, overshoot=0.03):
         (at(-1, f), at(1, f), at(0, 0)),
         (at(0, 0), at(0, 1), at(-0.5 * W, mid)),
     ]
-    # (label, grasp, fold, anchor: the edge / corner point picked up; the gripper camera moves the
-    # grasp to edge_inset from the real edge nearest it, FoldTask.edge_correct)
+    # (label, grasp, fold, anchor: the edge / corner point picked up, close_dir: a corner closes
+    # along its bisector, into the cloth; an edge across itself)
     side = [
-        ("3/6 Left hem corner to the centre", at(-0.5 * W + inset, inset), 2, at(-0.5 * W, 0)),
-        ("4/6 Right hem corner to the centre", at(0.5 * W - inset, inset), 3, at(0.5 * W, 0)),
-        ("5/6 Hem tip up past the collar", at(0, inset), 4, at(0, 0)),
-        ("6/6 Left edge over onto the right edge", at(-0.5 * W + inset, mid), 5, at(-0.5 * W, mid)),
+        ("3/6 Left hem corner to the centre", at(-0.5 * W + inset, inset), 2, at(-0.5 * W, 0), unit(u + v)),
+        ("4/6 Right hem corner to the centre", at(0.5 * W - inset, inset), 3, at(0.5 * W, 0), unit(-u + v)),
+        ("5/6 Hem tip up past the collar", at(0, inset), 4, at(0, 0), v),
+        ("6/6 Left edge over onto the right edge", at(-0.5 * W + inset, mid), 5, at(-0.5 * W, mid), u),
     ]
     # Steps 3-4 make the triangle every later fold is laid on: without one of them the rest folds a
-    # half-made shape, so they are never skipped (skip_unreachable), the fold stops instead.
-    steps += [{"label": lab, "grasp": g, "anchor": a, "fold": f_, "stance": "side",
-               **({"required": True} if f_ in (2, 3) else {})} for lab, g, f_, a in side]
+    # half-made shape, so they are never skipped, the fold stops instead.
+    steps += [{"label": lab, "grasp": g, "anchor": a, "fold": f_, "stance": "side", "close_dir": cd,
+               **({"required": True} if f_ in (2, 3) else {})} for lab, g, f_, a, cd in side]
     return steps, folds
 
 

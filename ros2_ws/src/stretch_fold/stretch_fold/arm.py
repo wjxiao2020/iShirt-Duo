@@ -59,7 +59,7 @@ class ArmMixin:
         """Turn the wrist to `pitch` where it is and measure the gantry offset there. The caller
         keeps the gripper clear of the surface: from pointing down to -1.05 the grasp centre moves
         ~13 cm out and ~12 cm up, and back again the other way."""
-        self.send({"joint_wrist_pitch": pitch, "joint_wrist_yaw": 0.0, "joint_wrist_roll": 0.0}, duration=1.5)
+        self.send({"joint_wrist_pitch": pitch, "joint_wrist_yaw": 0.0, "joint_wrist_roll": self.roll}, duration=1.5)
         self.pitch = pitch
         self.calibrate()
         self.ev("wrist_pitch", pitch=pitch, off=self.offs[pitch])
@@ -99,7 +99,7 @@ class ArmMixin:
             raise Unreachable(f"target {np.round(p, 3)} needs extension {ext:.3f} / lift {lift:.3f}"
                               f" at wrist pitch {self.pitch:.2f}")
         ext, lift = float(np.clip(ext, 0.0, self.ext_max)), float(np.clip(lift, lo, hi))
-        arm = {"wrist_extension": ext, "joint_wrist_pitch": self.pitch, "joint_wrist_yaw": 0.0, "joint_wrist_roll": 0.0}
+        arm = {"wrist_extension": ext, "joint_wrist_pitch": self.pitch, "joint_wrist_yaw": 0.0, "joint_wrist_roll": self.roll}
         dur = 1.0 + 2.0 * float(np.linalg.norm(p - self.grasp_point()))
         going_up = lift > self.joint("joint_lift") + 0.005
         if order == "together":
@@ -237,10 +237,104 @@ class ArmMixin:
 
     def work_pose(self):
         self._raise_clear()
-        self.send({"joint_lift": 0.98, "joint_wrist_pitch": PITCH_DOWN, "joint_wrist_yaw": 0.0, "joint_wrist_roll": 0.0,
+        self.send({"joint_lift": 0.98, "joint_wrist_pitch": PITCH_DOWN, "joint_wrist_yaw": 0.0, "joint_wrist_roll": self.roll,
                    "joint_head_pan": -1.57, "joint_head_tilt": -0.9}, duration=1.5)
         self.pitch = PITCH_DOWN
         self.calibrate()
+
+    # ---- jaw direction (wrist roll)
+    # Wrist yaw stays 0 (the gantry model assumes it), so with roll 0 the jaws close along a fixed
+    # direction in the base frame and follow the base heading: after the drive around the shirt the
+    # hem grasps closed along the edge. The roll turns them instead: pointing down, its axis is
+    # vertical through the grasp centre, so the gantry offsets do not change (measure_jaw checks).
+    roll = 0.0  # wrist roll every wrist goal sends; 0 around looks (aim_head, after_look)
+
+    jaw0 = None  # jaw closing direction at roll 0 in the base frame (rad, measure_jaw); None: roll stays 0
+
+    roll_sign = 1.0  # +1: a positive roll turns the jaws counter-clockwise seen from above
+
+    jaw_roll_max_forward = math.radians(20.0)  # |roll| limit at a forward wrist pitch (see roll_jaws)
+
+    JAW_FRAMES = (("link_gripper_fingertip_left", "link_gripper_fingertip_right"),
+                  ("link_gripper_finger_left", "link_gripper_finger_right"))
+
+    ROLL_CENTRE_TOL = 0.005  # m: the grasp centre may move this much as the wrist rolls
+
+    def set_roll(self, roll):
+        self.send({"joint_wrist_roll": float(roll)}, duration=1.0)
+        self.roll = float(roll)
+
+    def _jaw_angle(self):
+        """Direction (base frame, rad) from the left to the right finger, or None without TF."""
+        for left, right in self.JAW_FRAMES:
+            try:
+                d = self.lookup(self.base_frame, right)[1] - self.lookup(self.base_frame, left)[1]
+            except Exception:  # noqa: BLE001  (a link not in TF: try the next pair)
+                continue
+            return math.atan2(d[1], d[0])
+        return None
+
+    def measure_jaw(self):
+        """Start-up check, wrist pointing down with the lift high: roll to 0 and +-90 deg and read
+        the fingers from TF. Sets jaw0 and roll_sign, or leaves jaw0 None (roll stays 0, as before)
+        when TF has no fingers, the jaws do not turn 90 deg, or the grasp centre moves more than
+        ROLL_CENTRE_TOL (then rolling would move the grasp; there is no yaw fallback)."""
+        self.jaw0 = None
+        wrap = lambda a: (a + math.pi) % (2 * math.pi) - math.pi
+        centre = lambda: self.lookup(self.base_frame, self.grasp_frame)[1]
+        self.set_roll(0.0)
+        a0, c0 = self._jaw_angle(), centre()
+        seen = {}
+        if a0 is not None:
+            for r in (math.pi / 2, -math.pi / 2):
+                self.set_roll(r)
+                seen[r] = (self._jaw_angle(), centre())
+            self.set_roll(0.0)
+        if a0 is None or any(a is None for a, _ in seen.values()):
+            self.log.warn("no finger frames in TF: the jaws keep roll 0 (they close along the base heading)")
+            self.ev("jaw_roll_check", ok=False, why="no finger frames")
+            return None
+        turn = {r: wrap(a - a0) for r, (a, _) in seen.items()}
+        moved = max(float(np.linalg.norm(c - c0)) for _, c in seen.values())
+        sign = 1.0 if turn[math.pi / 2] > 0 else -1.0
+        ok = moved <= self.ROLL_CENTRE_TOL and all(abs(abs(t) - math.pi / 2) < 0.35 for t in turn.values()) \
+            and turn[math.pi / 2] * turn[-math.pi / 2] < 0
+        self.ev("jaw_roll_check", ok=ok, jaw0=a0, sign=sign, turn=turn, centre_moved=moved)
+        if not ok:
+            self.log.warn(f"wrist roll check failed (jaws turned {math.degrees(turn[math.pi / 2]):+.0f} / "
+                          f"{math.degrees(turn[-math.pi / 2]):+.0f} deg for +-90, grasp centre moved "
+                          f"{1000 * moved:.0f} mm): the jaws keep roll 0")
+            return None
+        self.jaw0, self.roll_sign = a0, sign
+        self.log.info(f"wrist roll: jaws close along {math.degrees(a0):+.0f} deg (base frame) at roll 0, "
+                      f"roll sign {sign:+.0f}, grasp centre moves {1000 * moved:.1f} mm")
+        return a0
+
+    def jaw_roll(self, close_dir, yaw=None):
+        """Wrist roll (rad, in (-90, 90] deg: the jaws are symmetric) that closes them along
+        close_dir (plan frame) with the base at heading yaw (default: where it is). 0 unmeasured."""
+        if self.jaw0 is None or close_dir is None:
+            return 0.0
+        yaw = float(self.base_xy_yaw()[2]) if yaw is None else yaw
+        want = math.atan2(close_dir[1], close_dir[0]) - yaw  # base frame
+        r = self.roll_sign * (want - self.jaw0)
+        return -((math.pi / 2 - r) % math.pi - math.pi / 2)
+
+    def roll_jaws(self, close_dir):
+        """Roll the jaws across the edge before a descent (jaw_roll). At a forward wrist pitch the
+        gripper axis is ~30 deg off vertical: rolled 90 deg, one open fingertip hangs ~5 cm below the
+        other, touches first and stops the guarded descent there. So |roll| is limited to
+        jaw_roll_max_forward there, and the shortfall logged. Returns the roll sent."""
+        r = self.jaw_roll(close_dir)
+        if abs(self.pitch - PITCH_DOWN) > 0.05 and abs(r) > self.jaw_roll_max_forward:
+            lim = math.copysign(self.jaw_roll_max_forward, r)
+            self.log.warn(f"jaw roll {math.degrees(r):+.0f} deg limited to {math.degrees(lim):+.0f} at wrist pitch "
+                          f"{self.pitch:.2f}: the jaws close {math.degrees(abs(r - lim)):.0f} deg off across the edge")
+            self.ev("jaw_roll_limited", want=r, sent=lim, pitch=self.pitch)
+            r = lim
+        if abs(r - self.roll) > 0.01:
+            self.set_roll(r)
+        return r
 
     ARM_FRAMES = ("link_wrist_yaw", "link_wrist_pitch", "link_wrist_roll", "link_gripper_s3_body")
 

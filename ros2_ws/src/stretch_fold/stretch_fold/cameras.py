@@ -67,7 +67,8 @@ class CameraMixin:
         # both in one goal (d45c2b5) swung the gripper into the robot as the arm came in: the
         # retract stopped 9 cm short and the wrist stalled against it for 10 s (run 144617),
         # leaving the robot faulted.
-        self.send({"wrist_extension": 0.0, "joint_wrist_pitch": PITCH_DOWN, "joint_wrist_yaw": 0.0})
+        self.send({"wrist_extension": 0.0, "joint_wrist_pitch": PITCH_DOWN, "joint_wrist_yaw": 0.0, "joint_wrist_roll": 0.0})
+        self.roll = 0.0
         self.move_base_to_x(base_x)
         self.send({"joint_wrist_pitch": 0.0, "joint_wrist_yaw": yaw})
         q = self.joint("joint_lift")
@@ -97,7 +98,7 @@ class CameraMixin:
         self._raise_clear(self.clear_lift)
         self.send({"joint_wrist_pitch": PITCH_DOWN, "joint_wrist_yaw": 0.0, "joint_wrist_roll": 0.0,
                    "joint_head_pan": -1.57, "joint_head_tilt": -0.9}, duration=1.5)
-        self.pitch = PITCH_DOWN
+        self.pitch, self.roll = PITCH_DOWN, 0.0
         self.calibrate()
 
     def capture_gripper_depth(self, timeout=3.0, fresh=2):

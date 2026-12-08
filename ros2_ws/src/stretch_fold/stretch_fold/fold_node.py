@@ -122,6 +122,10 @@ class FoldNode(Node):
         # it looks now (refind.py) instead of trusting the fold model's prediction of the folded shape
         dp("refind", True)
         # ---- grasp, carry, place
+        # Roll the wrist so the jaws close across the edge (geometry.plan_triangle close_dir), checked
+        # at start-up (StretchIO.measure_jaw); false: roll 0, the jaws close along the base heading
+        dp("jaw_roll", True)
+        dp("jaw_roll_max_forward", 20.0)  # deg: |roll| limit at the forward wrist pitch (a fingertip hangs low)
         dp("grasp_dz", 0.0)  # grasp-centre height above the cloth top (m); -0.005 rammed the floor
         dp("grasp_miss_m", 0.02)
         dp("hover_floor", 0.06)  # m: grasp-centre height above the floor for approaching and leaving a grasp/place

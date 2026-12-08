@@ -322,7 +322,7 @@ def test_second_sleeve_grasp_follows_the_shirt_after_the_first_fold():
     t.look_from = lambda bx: (bx, 0.0, -0.9)
     seen = []
     t.step_pitches = lambda g, tgt: (PITCH_DOWN, PITCH_DOWN)
-    t.pick_place = lambda grasp, tgt, label, low=False: seen.append(np.asarray(grasp))
+    t.pick_place = lambda grasp, tgt, label, low=False, **kw: seen.append(np.asarray(grasp))
     assert t.do_step(1) is True
     assert seen[0] == pytest.approx(planned + shift, abs=0.025)  # corner grasps go EDGE_INSET (2 cm) inside
     assert t.realigned_folds == 1

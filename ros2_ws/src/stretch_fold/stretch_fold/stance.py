@@ -365,7 +365,8 @@ class StanceMixin:
         # mast: the trip to 0.98 and back cost ~11 s per move (run 20261207-155437).
         clear = getattr(io, "clear_lift", None)
         io._raise_clear(0.98 if clear is None else clear)
-        io.send({"wrist_extension": 0.0, "joint_wrist_pitch": PITCH_DOWN, "joint_wrist_yaw": 0.0})
+        io.send({"wrist_extension": 0.0, "joint_wrist_pitch": PITCH_DOWN, "joint_wrist_yaw": 0.0, "joint_wrist_roll": 0.0})
+        io.roll = 0.0
         for _ in range(3):  # along the current heading to the first turn point (move_base_to_x)
             b = self.dr_pose()
             d = (route[0][0] - b[0]) / max(math.cos(b[2]), 0.5)

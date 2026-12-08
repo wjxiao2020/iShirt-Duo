@@ -70,6 +70,9 @@ class RegistrationMixin:
         self.flat_pts = f(self.flat_pts)
         self.folds = [(one(a), one(b), one(c)) for a, b, c in self.folds]
         for st in self.steps:
+            if st.get("close_dir") is not None:  # a direction: turned by f, not shifted
+                d = one(np.asarray(st["grasp"], float) + st["close_dir"]) - one(st["grasp"])
+                st["close_dir"] = d / max(float(np.linalg.norm(d)), 1e-9)
             st["grasp"] = one(st["grasp"])
             if st.get("anchor") is not None:
                 st["anchor"] = one(st["anchor"])

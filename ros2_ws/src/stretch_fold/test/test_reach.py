@@ -63,6 +63,10 @@ class Arm:
     def gripper(self, closed):
         self.log.append(("grip", closed))
 
+    def roll_jaws(self, close_dir):
+        self.log.append(("roll", close_dir))
+        return 0.0
+
 
 def _task(pitches=(DOWN, FWD)):
     io = Arm()
