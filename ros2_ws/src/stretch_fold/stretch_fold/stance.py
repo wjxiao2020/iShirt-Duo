@@ -230,23 +230,14 @@ class StanceMixin:
         todo = [k for k, st in enumerate(self.steps) if st.get("stance") == "side" and k not in skipped]
         # base_cloth_clearance is a gate: the nearest stance that meets it while the steps stay in reach.
         rejected, standoff = [], float(sp.get("standoff", self.side_standoff))
-        while True:
-            problems = self.side_clearance(cloud)
-            if not problems:
-                break
+        problems = self.side_clearance(cloud)
+        while problems:
             rejected.append(f"standoff {standoff:.2f} m: " + "; ".join(problems))
-            standoff += self.STANDOFF_STEP
-            if standoff > self.STANDOFF_MAX + 1e-9:
-                break
-            try:
-                nxt = self.away_stance(cloud, standoff)
-            except ValueError:
-                break
-            far = self.stance_out_of_reach(nxt["pose"], todo)
-            if far:
-                rejected.append(f"standoff {standoff:.2f} m: {far} out of reach")
+            nxt, standoff = self._next_stance_in_reach(cloud, standoff, todo, rejected)
+            if nxt is None:
                 break
             sp = self.side = nxt
+            problems = self.side_clearance(cloud)
         self.ev("reposition_start", pose=sp["pose"], turn=sp["turn"], problems=problems,
                 standoff=float(sp.get("standoff", standoff)), rejected=rejected)
         if problems:
@@ -256,6 +247,26 @@ class StanceMixin:
                            "(or lay it nearer the robot) and run again. Tried: " + "; ".join(rejected[-3:]))
             return False
         return self._move_to_stance(sp)
+
+    def _next_stance_in_reach(self, cloud, standoff, todo, rejected):
+        """(stance, standoff): the next away_stance out from `standoff`, STANDOFF_STEP at a time up to
+        STANDOFF_MAX, with the steps todo in reach; (None, standoff) if there is none. A stance that
+        leaves a point too near the base is passed over (one step farther out may reach it); one
+        with a point past the far reach ends the search (farther out only makes that worse)."""
+        while True:
+            standoff += self.STANDOFF_STEP
+            if standoff > self.STANDOFF_MAX + 1e-9:
+                return None, standoff
+            try:
+                nxt = self.away_stance(cloud, standoff)
+            except ValueError:
+                return None, standoff
+            misses = self.stance_reach_misses(nxt["pose"], todo)
+            if not misses:
+                return nxt, standoff
+            rejected.append(f"standoff {standoff:.2f} m: " + self.reach_miss_text(misses))
+            if any(too_far for _, too_far, _ in misses):
+                return None, standoff
 
     def reposition_side(self):
         """Second move (far_stance:=bottom, a long shirt): from beyond the hem to the shirt's side,
@@ -273,18 +284,22 @@ class StanceMixin:
         # Nearest standoff first; a farther one only while the steps this stance is for stay in
         # reach. Run 20261207-161739 stepped out to 0.63 m (every nearer standoff failed a clearance
         # check, which went unlogged) and then stood with the tip 0.98 m out: a 1.5 m drive for
-        # steps the arm could never reach.
-        for standoff in np.arange(self.side_standoff_min(), (lim["max_far"] or 0.8) - 0.1, 0.02):
+        # steps the arm could never reach. A point too near the base is different: run
+        # 20261208-124827 stopped at 0.26 m with step 6's place point (the near edge) 1 mm inside
+        # base_keepout, and 0.28 m reached both of its points. So step out past those.
+        for standoff in np.arange(self.side_standoff_min(), (lim["max_far"] or 0.8) - 0.1, self.STANDOFF_STEP):
             try:
                 sp = self.side = G.side_stance(cloud, u, float(standoff))
             except ValueError as e:
                 self.log.error(f"reposition to the side: {e}")
                 return False
-            far = self.stance_out_of_reach(sp["pose"], todo)
-            if far:
-                problems = [f"standoff {standoff:.2f} m: {far} out of reach"]
+            misses = self.stance_reach_misses(sp["pose"], todo)
+            if misses:
+                problems = [f"standoff {standoff:.2f} m: " + self.reach_miss_text(misses)]
                 rejected.append(problems[0])
-                break
+                if any(too_far for _, too_far, _ in misses):
+                    break
+                continue
             problems = self.side_clearance(cloud)
             if not problems:
                 break

@@ -73,20 +73,36 @@ class ReachMixin:
                            "arm reaches " + ", ".join(f"{lo:.2f}-{hi:.2f}" for lo, hi in spans))
         return ok
 
-    def stance_out_of_reach(self, pose, ks):
-        """Labels (comma-joined, '' if none) of the steps ks whose grasp or place point is out of the
-        arm's span from a base at pose (plan frame), by the same test as reach_planned."""
+    def stance_reach_misses(self, pose, ks):
+        """The steps ks whose grasp or place point is out of the arm's span from a base at pose (plan
+        frame), by the same test as reach_planned: [(label, too_far, gap_m)]. too_far: a point lies
+        past the farthest reach, so standing farther out cannot help; otherwise the miss is a point
+        too near the base (inside base_keepout or the shortest extension), which standing farther
+        out can fix. gap_m: how far the worst point lies outside the reach."""
         spans = self.spans()
         if not spans:
-            return ""
+            return []
+        near, far = min(lo for lo, _ in spans), max(hi for _, hi in spans)
         out = []
         for k in ks:
             st = self.steps[k]
             tgt = G.target_for(st["grasp"], self.folds[st["fold"]])
             d = -G.to_frame(np.array([st["grasp"], tgt]), pose)[:, 1]  # distance out on the arm side
             if not self._in_spans(d, spans):
-                out.append(st["label"])
-        return ", ".join(out)
+                too_far = bool(d.max() > far)
+                gap = float(d.max() - far) if too_far else max(float(near - d.min()), 0.0)
+                out.append((st["label"], too_far, gap))
+        return out
+
+    @staticmethod
+    def reach_miss_text(misses):
+        return ", ".join(f"{label} out of reach ({100 * gap:.1f} cm "
+                         f"{'past the far reach' if too_far else 'too near the base'})"
+                         for label, too_far, gap in misses)
+
+    def stance_out_of_reach(self, pose, ks):
+        """Labels (comma-joined, '' if none) of the steps ks out of reach from a base at pose."""
+        return ", ".join(label for label, _, _ in self.stance_reach_misses(pose, ks))
 
     def later_side_step(self, k):
         """A side-stance step while the robot is still at the front stance (reach not known yet)."""

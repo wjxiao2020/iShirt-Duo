@@ -94,6 +94,7 @@ What the current code would plan on a recorded run: `ros2 run stretch_fold repla
 | "wrist roll check failed" at start-up | The fold runs with the jaws unrolled. Note it; check the wrist roll joint (`stretch_system_check.py`). |
 | A wrist roll looks wrong or unsafe | Run-stop, then rerun with `jaw_roll:=false` (roll 0, the jaws close along the base heading as on `main`). |
 | Pinches carpet or misses the cloth | `grasp_dz` in 3 mm steps (lower = bite deeper). |
+| First sleeve grasped too far in / too near its cuff edge | `first_grasp_out` (default `0.01` m toward the cuff, step 1 only): raise / lower it in 5 mm steps. |
 | Flaps bunch / drag | `lay_height_ratio:=0.2` / `0.5`. |
 | Run-stop pressed mid-fold | Release, Ctrl-C the fold, rerun. |
 

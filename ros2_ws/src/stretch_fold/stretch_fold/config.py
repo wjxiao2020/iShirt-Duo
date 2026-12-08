@@ -85,6 +85,10 @@ class FoldConfig:
     jaw_roll: bool = field(default=True, metadata=TUNE)
     jaw_roll_max_forward: float = field(default=20.0, metadata=TUNE)  # deg: |roll| limit at the forward wrist pitch (a fingertip hangs low)
     grasp_dz: float = field(default=0.0, metadata=TUNE)  # grasp-centre height above the cloth top (m); -0.005 rammed the floor
+    # m: step 1 (the first sleeve) grasps this much farther out toward its cuff than the edge snap
+    # (EDGE_INSET) puts it, first attempt only, never past the cuff point less 5 mm. Run
+    # 20261208-124827 grasped it 1.9 cm in from the cuff: too far in (operator); step 2 was fine.
+    first_grasp_out: float = field(default=0.01, metadata=TUNE)
     grasp_miss_m: float = 0.02
     hover_floor: float = 0.06  # m: grasp-centre height above the floor for approaching and leaving a grasp/place
     overshoot: float = 0.02

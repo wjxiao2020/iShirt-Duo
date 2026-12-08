@@ -39,6 +39,7 @@ class FoldTask(LookMixin, ReachMixin, StanceMixin, HeadingMixin, RegistrationMix
         self.lift_frac = p("lift_frac")  # flat carry (wrist pitch turning mid-carry): carry height / travel
         self.place_height, self.layer_t, self.grasp_dz = p("place_height"), p("layer_thickness"), p("grasp_dz")
         self.max_steps = p("max_steps")
+        self.first_grasp_out = p("first_grasp_out")
         # The shirt lies collar toward the robot: the template fit only tries orientations near that.
         self.shirt_angle = 180.0
         self.side_standoff, self.base_turn_radius = p("side_standoff"), p("base_turn_radius")

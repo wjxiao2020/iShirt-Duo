@@ -205,6 +205,22 @@ class StepMixin:
         pts = G.mask_points(er if er.any() else mask, *self.grid)
         return pts[np.argmin(np.linalg.norm(pts - np.asarray(xy), axis=1))]
 
+    def first_grasp_outward(self, st, grasp):
+        """Step 1's grasp moved first_grasp_out toward its cuff (against close_dir, which points
+        from the cuff into the body), at most to 5 mm short of the cuff point (the anchor)."""
+        out = float(getattr(self, "first_grasp_out", 0.0))
+        if out <= 0 or st.get("close_dir") is None or st.get("anchor") is None:
+            return grasp
+        d = -np.asarray(st["close_dir"], float)
+        d /= max(float(np.linalg.norm(d)), 1e-9)
+        room = float((np.asarray(st["anchor"], float) - grasp) @ d) - 0.005
+        move = min(out, max(room, 0.0))
+        if move < 1e-4:
+            return grasp
+        self.log.info(f"{st['label']}: grasp moved {100 * move:.1f} cm out toward the cuff (first_grasp_out)")
+        self.ev("first_grasp_out", step=st["label"], cm=round(100 * move, 1))
+        return grasp + move * d
+
     def refind_step(self, k):
         """Move step k's anchor, grasp and fold line onto the cloth in the latest look (RF.refind):
         the folded shape drifts from the model's prediction fold by fold, and realign only shifts and
@@ -340,6 +356,8 @@ class StepMixin:
                 if self.grasp_failures and self.grasp_failures[-1]["step"] == st["label"]:
                     self.grasp_failures[-1]["snapped_cm"] = round(100 * float(np.linalg.norm(snapped - grasp)), 1)
                 grasp = snapped
+        if k == 0 and attempt == 1:
+            grasp = self.first_grasp_outward(st, grasp)
         tgt = G.target_for(grasp, fold)
         on_flap = self.flap_depth(grasp, fold)
         if on_flap < self.FLAP_MIN and not st.get("required") and self.flap_depth(st["grasp"], fold) < self.FLAP_MIN \

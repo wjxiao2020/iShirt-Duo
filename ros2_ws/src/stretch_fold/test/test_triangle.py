@@ -288,6 +288,65 @@ def test_side_stance_search_stops_before_its_steps_go_out_of_reach():
     assert not [c for c in io.calls if c[0] in ("to_x", "rotate", "by")]
 
 
+def _run_124827_step6():
+    """Run 20261208-124827 at Reposition2: its measured reach, base and step 6 (left edge onto the
+    right edge), and the side stance it rejected at the minimum standoff (0.2615 m)."""
+    t, io = _task()
+    t._base_half_width_param, t.base_cloth_clearance = 0.18149720132350923, 0.08
+    t.pitches = [PITCH_DOWN, -1.05]
+    io.ext_max = 0.52
+    io.offs = {PITCH_DOWN: [-0.04516319365455118, -0.12146794439800257, -0.1298187421818453],
+               -1.05: [-0.03901061188496066, -0.2571378026258898, -0.10625299757951517]}
+    t.steps[5]["grasp"] = np.array([0.26843695629666237, -0.7982012892246425])
+    t.folds[t.steps[5]["fold"]] = (np.array([0.038181623744868776, -0.31334694838456806]),
+                                   np.array([0.0366452051673261, -1.313345768092849]),
+                                   np.array([0.28343693859228625, -0.7982243355033057]))
+    pose = (-0.4538228414791394, -0.6553861896362249, 1.5692599076128797)
+    return t, io, pose
+
+
+def test_run_124827_step6_misses_by_a_point_too_near_the_base():
+    t, io, pose = _run_124827_step6()
+    [(label, too_far, gap)] = t.stance_reach_misses(pose, [5])
+    assert label.startswith("6/6") and not too_far
+    assert gap == pytest.approx(0.001, abs=0.0005)  # the place point 1 mm inside base_keepout
+    assert "too near the base" in t.reach_miss_text([(label, too_far, gap)])
+    out = lambda dx: t.stance_reach_misses((pose[0] - dx, pose[1], pose[2]), [5])
+    assert out(0.02) == []  # 2 cm farther out (0.28 m) reaches both points
+    [(_, too_far, _)] = out(0.04)  # 4 cm out the grasp is past the pitched wrist's reach
+    assert too_far
+
+
+def test_side_stance_search_steps_out_past_a_point_too_near_the_base():
+    # Run 20261208-124827: the nearest standoff left step 6's place point 1 mm inside base_keepout and
+    # the search gave up there; the next standoff out reached it.
+    t, io = _task()
+    for k in (4, 5):
+        t.steps[k]["stance"] = "side2"
+    t.skipped_steps, t.side2_done = set(), False
+    t.side_clearance = lambda cloud, clearance=None: []
+    first = t.side_standoff_min()
+    t.stance_reach_misses = lambda pose, ks: (
+        [("6/6 edge", False, 0.001)] if abs(t.side["standoff"] - first) < 1e-9 else [])
+    moved = []
+    t._move_to_stance = lambda sp: moved.append(sp["standoff"]) or True
+    assert t.reposition_side() is True
+    assert moved == [pytest.approx(first + t.STANDOFF_STEP)]
+
+
+def test_side_stance_search_stops_at_a_point_past_the_far_reach():
+    t, io = _task()
+    for k in (4, 5):
+        t.steps[k]["stance"] = "side2"
+    t.skipped_steps, t.side2_done = set(), False
+    t.side_clearance = lambda cloud, clearance=None: []
+    tried = []
+    t.stance_reach_misses = lambda pose, ks: tried.append(pose) or [("6/6 edge", True, 0.02)]
+    t._move_to_stance = lambda sp: pytest.fail("drove to an unreachable stance")
+    assert t.reposition_side() is False
+    assert len(tried) == 1  # farther out cannot bring a far point nearer
+
+
 def test_reposition_keeps_clear_of_a_sleeve_that_did_not_fold():
     t, io = _task()
     model_x = t.side["pose"][0]
@@ -569,3 +628,22 @@ def test_a_stance_move_that_drifts_is_finished_on_the_shirt():
     assert abs((io.yaw - planned[2] + np.pi) % (2 * np.pi) - np.pi) < np.radians(4)
     # And the model the next grasps use sits on the real shirt.
     assert G.iou(G.raster(t._cloud(), GX, GY, RES), t.observe()) > 0.85
+
+
+def test_first_grasp_moves_out_toward_the_cuff():
+    # Run 20261208-124827: step 1 grasped 1.9 cm in from its cuff point, too far in (operator).
+    t, io = _task()
+    end = np.array([-0.45873170731707313, -0.5028292682926832])  # sleeve end (anchor)
+    arm, sh = np.array([-0.341, -0.63]), np.array([-0.332, -0.411])
+    d = 0.5 * (arm + sh) - end
+    st = {"label": "1/6 Left sleeve over", "anchor": end, "close_dir": d / np.linalg.norm(d)}
+    chosen = np.array([-0.44, -0.504])  # after the edge snap
+    t.first_grasp_out = 0.01
+    g = t.first_grasp_outward(st, chosen)
+    assert np.linalg.norm(g - chosen) == pytest.approx(0.01, abs=1e-6)
+    assert np.linalg.norm(g - end) < np.linalg.norm(chosen - end) - 0.009  # 1 cm nearer the cuff
+    t.first_grasp_out = 0.05  # never past 5 mm short of the cuff point
+    g = t.first_grasp_outward(st, chosen)
+    assert float((end - g) @ (-st["close_dir"])) == pytest.approx(0.005, abs=1e-6)
+    t.first_grasp_out = 0.0
+    assert t.first_grasp_outward(st, chosen) is chosen
