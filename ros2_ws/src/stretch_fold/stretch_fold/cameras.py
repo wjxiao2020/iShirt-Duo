@@ -59,10 +59,12 @@ class CameraMixin:
 
     def aim_head(self, base_x, pan, tilt):
         """Stow the arm out of view, drive aside, aim the head."""
-        self._raise_clear(0.98 if self.clear_lift is None else self.clear_lift)
         # Swing the gripper out of view (-1.2 presses on a stop in sim and shoves the base).
         # -0.8 (not -1.0) on the real robot: at -1.0 the gripper stalled against the lift carriage.
         yaw = self.look_yaw if self.look_yaw is not None else (1.57 if base_x > 0 else -0.8)
+        if self.past_base():
+            return self._aim_head_from_out(base_x, pan, tilt, yaw)
+        self._raise_clear(0.98 if self.clear_lift is None else self.clear_lift)
         # Pull the arm in with the wrist pointing down, and only then turn it out of view. Doing
         # both in one goal (d45c2b5) swung the gripper into the robot as the arm came in: the
         # retract stopped 9 cm short and the wrist stalled against it for 10 s (run 144617),
@@ -85,16 +87,52 @@ class CameraMixin:
             self.ev("look_lift_contact", lift=self.joint("joint_lift"), look_lift=self.look_lift)
             self.send({"joint_lift": self.joint("joint_lift") + 0.02})  # off whatever it touched
 
+    def _aim_head_from_out(self, base_x, pan, tilt, yaw):
+        """aim_head with the arm out past the base (a look right after a release, F5): no trip up to
+        clear_lift and back down. Straight up to the look height, the wrist up (it swings out, away
+        from the robot, and only rises), pulled in pointing out, then turned out of view: the look
+        pose, which is clear of the base top. Retract and turn stay separate goals (run 144617)."""
+        q = self.joint("joint_lift")
+        if self.look_lift > q + 0.005:
+            self.send({"joint_lift": self.look_lift})
+        self.send({"joint_wrist_pitch": 0.0, "joint_wrist_yaw": 0.0, "joint_wrist_roll": 0.0})
+        self.roll = 0.0
+        self.send({"wrist_extension": 0.0})
+        self.send({"joint_wrist_yaw": yaw})
+        self.move_base_to_x(base_x)
+        self.send({"joint_head_pan": pan, "joint_head_tilt": tilt}, duration=2.0)
+        q = self.joint("joint_lift")
+        if self.look_lift < q - 0.005:
+            self.send({"joint_lift": self.look_lift}, duration=max(2.0, (q - self.look_lift) / self.DROP_SPEED),
+                      speed={"joint_lift": self.DROP_SPEED})
+
     def head_look(self, base_x, pan, tilt):
         """Aim the head (arm stowed), wait until still, grab RGB."""
         self.aim_head(base_x, pan, tilt)
         return self.capture()
 
+    AFTER_LOOK_Z = 0.06  # m: lowest grasp-centre height (above the surface) for turning the wrist down out past the base
+
     def after_look(self):
         """Arm back to grasping after a head look: the work pose (lift at the top), or on the floor
-        (clear_lift) just up to clear_lift, wrist down, so the next grasp or a re-look starts low."""
+        (clear_lift) wrist down, so the next grasp starts low. Out past the base (ext_past_base
+        measured) the wrist turns down at the look height: pointing out first (a horizontal swing
+        at the look pose's height, clear of the base top), out past the base's side, then down (it
+        swings away from the robot). Else up to clear_lift with the arm in, and down there."""
         if self.clear_lift is None:
             return self.work_pose()
+        if self.ext_past_base is not None and PITCH_DOWN in self.offs:
+            self.send({"joint_wrist_pitch": 0.0, "joint_wrist_yaw": 0.0, "joint_wrist_roll": 0.0})
+            lift = max(self.joint("joint_lift"), self.table_z + self.AFTER_LOOK_Z - float(self.offs[PITCH_DOWN][2]))
+            out = {"wrist_extension": max(self.joint("wrist_extension"), self.ext_past_base)}
+            if lift > self.joint("joint_lift") + 0.001:  # in the same goal: no extra stop
+                out["joint_lift"] = lift
+            self.send(out)
+            self.send({"joint_wrist_pitch": PITCH_DOWN, "joint_wrist_yaw": 0.0, "joint_wrist_roll": 0.0,
+                       "joint_head_pan": -1.57, "joint_head_tilt": -0.9}, duration=1.5)
+            self.pitch, self.roll = PITCH_DOWN, 0.0
+            self.calibrate()
+            return
         self._raise_clear(self.clear_lift)
         self.send({"joint_wrist_pitch": PITCH_DOWN, "joint_wrist_yaw": 0.0, "joint_wrist_roll": 0.0,
                    "joint_head_pan": -1.57, "joint_head_tilt": -0.9}, duration=1.5)

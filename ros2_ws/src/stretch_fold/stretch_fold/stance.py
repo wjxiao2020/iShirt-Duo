@@ -319,7 +319,8 @@ class StanceMixin:
         self.transform_model(lambda xy: G.to_frame(xy, b))
         # The plan frame moved here: the last leg goes with it even if the look below finds nothing.
         keep = G.to_frame(np.atleast_2d(np.asarray(goal, float)[:2]), b)[0], yaw - b[2]
-        obs = self.observe(purpose="reposition_check")
+        obs = self.observe(purpose="reposition_check", next_look=True)
+        self._stow()
         if obs is None or not obs.any():
             return keep
         # From here the shirt is mostly behind the base and the head camera sees only its hem end,
@@ -353,12 +354,7 @@ class StanceMixin:
         headings = sp.get("headings", [sp["pose"][2]])
         self.log.info(f"reposition ({sp.get('kind', 'side')}): to ({sp['pose'][0]:+.2f}, {sp['pose'][1]:+.2f}) heading "
                       f"{math.degrees(sp['pose'][2]):+.0f} deg via " + ", ".join(f"({x:+.2f}, {y:+.2f})" for x, y in route))
-        # On the floor the arm only needs to clear the base (clear_lift, ~0.35), not the top of the
-        # mast: the trip to 0.98 and back cost ~11 s per move (run 20261207-155437).
-        clear = getattr(io, "clear_lift", None)
-        io._raise_clear(0.98 if clear is None else clear)
-        io.send({"wrist_extension": 0.0, "joint_wrist_pitch": PITCH_DOWN, "joint_wrist_yaw": 0.0, "joint_wrist_roll": 0.0})
-        io.roll = 0.0
+        self._stow()
         for _ in range(3):  # along the current heading to the first turn point (move_base_to_x)
             b = self.dr_pose()
             d = (route[0][0] - b[0]) / max(math.cos(b[2]), 0.5)
@@ -396,6 +392,18 @@ class StanceMixin:
         sp["done"] = True
         return True
 
+    def _stow(self):
+        """The arm as the base drives a stance move: pulled in, wrist down, at clear_lift. On the
+        floor the arm only needs to clear the base (clear_lift, ~0.35), not the top of the mast: the
+        trip to 0.98 and back cost ~11 s per move (run 20261207-155437). The looks during the move
+        leave the arm in the look pose for this (observe next_look), not out past the base low over
+        the floor where after_look would put it."""
+        io = self.io
+        clear = getattr(io, "clear_lift", None)
+        io._raise_clear(0.98 if clear is None else clear)
+        io.send({"wrist_extension": 0.0, "joint_wrist_pitch": PITCH_DOWN, "joint_wrist_yaw": 0.0, "joint_wrist_roll": 0.0})
+        io.roll = 0.0
+
     LOOK_LEG_MIN = 0.5  # m: after a route leg this long, look at the shirt and correct the rest of the route
 
     STANCE_TOL = 0.03  # m: arrive this close to the stance, measured on the shirt, or drive the rest
@@ -421,7 +429,9 @@ class StanceMixin:
         rest = [(to(g), h - b[2]) for g, h in rest]
         sp["pose_now"] = [*to(sp["pose_now"][:2]), float(sp["pose_now"][2] - b[2])]
         ref = np.array(list(self.landmarks.values()), float)
-        self.last_obs = obs = self.observe(purpose=f"reposition_{why}" if why != "reached" else "reposition")
+        self.last_obs = obs = self.observe(purpose=f"reposition_{why}" if why != "reached" else "reposition",
+                                           next_look=True)
+        self._stow()
         self.obs_folds = len(self.folds_done)
         if obs is None or not obs.any():
             self.log.warn(f"reposition ({why}): no cloth in view; going on dead reckoning")

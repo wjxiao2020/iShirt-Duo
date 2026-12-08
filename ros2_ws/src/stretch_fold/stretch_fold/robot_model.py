@@ -84,3 +84,12 @@ def clear_lift(base_pts, gripper_pts, lift, margin):
     base_top = float(np.max(base_pts[:, 2]))
     drop = lift - float(np.min(gripper_pts[:, 2]))  # how far the gripper's lowest point hangs below the lift
     return base_top + margin + drop, base_top, drop
+
+
+def ext_clear(base_pts, gripper_pts, ext, margin):
+    """Arm extension past which clear_lift no longer applies: the gripper, in the pose it was
+    measured in (gripper_pts in the base frame with the arm at extension ext; the arm reaches along
+    -y), is then `margin` out past the base's side, so a wrist turn there cannot land on the base.
+    clear_lift as a function of extension: clear_lift below this, none beyond it."""
+    half = float(np.max(np.abs(np.asarray(base_pts, float)[:, 1])))
+    return ext + float(np.max(np.asarray(gripper_pts, float)[:, 1])) + half + margin

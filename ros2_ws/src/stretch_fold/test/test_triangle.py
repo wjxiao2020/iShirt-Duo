@@ -190,9 +190,10 @@ def _task(slip=0.0, gyro=None):
     t.folds_done = [0, 1]
     cloud = t._cloud()
     t.side = G.side_stance(cloud, np.array([1.0, 0.0]), 0.25)
-    t.observe = lambda purpose: G.raster(t._cloud(), GX, GY, RES)  # camera sees the model exactly
+    t.observe = lambda purpose, **kw: G.raster(t._cloud(), GX, GY, RES)  # camera sees the model exactly
     t.last_obs = None
     t.obs_folds = t.realigned_folds = 0
+    t.looks = [(0.0, -1.57, -1.0)]  # the front look, from where the robot parked
     t.front_ty, t.table_z, t.layer_t, t.grasp_dz = -0.52, 0.0, 0.002, 0.0
     t.pitches, io.offs, io.ext_max, io.lift_range = [PITCH_DOWN], {PITCH_DOWN: [0.0, -0.12, -0.2]}, 0.75, (0.1, 1.09)
     return t, io
@@ -545,7 +546,7 @@ def test_realign_on_the_search_edge_searches_wider_instead_of_giving_up():
 def _camera(io, world):
     """Head camera of the fake base: the real shirt (world frame) as seen from the base's true pose,
     drawn in the plan frame where the base believes it is."""
-    def observe(purpose="", looks=None):
+    def observe(purpose="", looks=None, **kw):
         p = G.to_frame(world, (io.x, io.y, io.yaw))
         b = io.base_xy_yaw()
         c, s = np.cos(b[2]), np.sin(b[2])

@@ -55,7 +55,9 @@ class ArmMixin:
             # raises it (and moves it out), so it can turn right where it is.
             if float(self.grasp_point()[2]) < self.table_z + self.TURN_DOWN_Z:
                 self.lower_to(self.table_z + self.TURN_DOWN_Z)
-            self._raise_clear(self.clear_lift)  # and clear of the base, should the arm be pulled in
+            lift = self.clear_lift_at(self.joint("wrist_extension"))
+            if lift is not None:  # and clear of the base, with the arm pulled in over it
+                self._raise_clear(lift)
         self.turn_wrist(pitch)
 
     TURN_DOWN_Z = TURN_DOWN_Z
@@ -68,6 +70,21 @@ class ArmMixin:
         self.pitch = pitch
         self.calibrate()
         self.ev("wrist_pitch", pitch=pitch, off=self.offs[pitch])
+
+    ext_past_base = None  # arm extension past which the gripper is clear of the base's side (measure_base_clear_lift)
+
+    def clear_lift_at(self, ext):
+        """The lift a wrist turn needs at arm extension ext: clear_lift with the gripper over the
+        base, None (turn where it is) once the arm is out past the base (ext_past_base)."""
+        if self.ext_past_base is not None and ext >= self.ext_past_base:
+            return None
+        return self.clear_lift
+
+    def past_base(self):
+        try:
+            return self.clear_lift is not None and self.clear_lift_at(self.joint("wrist_extension")) is None
+        except MotionError:
+            return False
 
     def ik(self, p, pitch=None):
         """Plan-frame point -> (base forward move, extension, lift) for the gripper at `pitch`
@@ -114,17 +131,21 @@ class ArmMixin:
         arm = {"wrist_extension": ext, "joint_wrist_pitch": self.pitch, "joint_wrist_yaw": 0.0, "joint_wrist_roll": self.roll}
         dur = 1.0 + 2.0 * float(np.linalg.norm(p - self.grasp_point()))
         going_up = lift > self.joint("joint_lift") + 0.005
+        # Joints already where they go get no goal (each goal costs ~0.6 s of dead time).
+        arm = arm if not self._at(arm) else {}
+        lifts = {"joint_lift": lift} if not self._at({"joint_lift": lift}) else {}
+        send = lambda j: j and self.send(j, duration=dur)
         if order == "together":
-            self.send({**arm, "joint_lift": lift}, duration=dur)
+            send({**arm, **lifts})
             self.move_base_by(dx)
         elif going_up:
-            self.send({"joint_lift": lift}, duration=dur)
-            self.send(arm, duration=dur)
+            send(lifts)
+            send(arm)
             self.move_base_by(dx)
         else:
-            self.send(arm, duration=dur)
+            send(arm)
             self.move_base_by(dx)
-            self.send({"joint_lift": lift}, duration=dur)
+            send(lifts)
         for _ in range(max_corrections):
             e = p - self.grasp_point()
             if np.linalg.norm(e) < tol:
@@ -135,6 +156,14 @@ class ArmMixin:
             self.send({"wrist_extension": float(ext), "joint_lift": float(lift)}, duration=1.0)
             self.move_base_by(dx)
         return float(np.linalg.norm(p - self.grasp_point()))
+
+    def _at(self, joints, tol=0.003, tol_rad=0.02):
+        """Are these joints already at these positions (m / rad)?"""
+        try:
+            return all(abs(self.joint(k) - v) <= (tol if k in ("wrist_extension", "joint_lift") else tol_rad)
+                       for k, v in joints.items())
+        except (MotionError, KeyError):
+            return False
 
     CARRY_SPEED = 0.08  # m/s: grasp-centre speed of a glide (smooth carry)
 
@@ -204,7 +233,8 @@ class ArmMixin:
         descent goes at normal speed to slow_zone (SLOW_ZONE) above z, then the rest at SLOW_SPEED."""
         slow_zone = self.SLOW_ZONE if slow_zone is None else slow_zone
         slow = allow_contact and slow_zone > 0
-        if slow and float(self.grasp_point()[2]) - z > slow_zone + tol:
+        # A short descent (from hover) goes slow all the way: one goal instead of two.
+        if slow and float(self.grasp_point()[2]) - z > 2 * slow_zone + tol:
             r = self.lower_to(z + slow_zone, tol=tol, allow_contact=True, slow_zone=0)
             if r != "reached":
                 return r
@@ -403,7 +433,10 @@ class ArmMixin:
         lift, base_top, drop = RM.clear_lift(base, np.vstack(pts), self.joint("joint_lift"), margin)
         lift = float(np.clip(lift, self.lift_range[0], self.lift_range[1]))
         self.base_clear_lift = lift
+        self.ext_past_base = float(np.clip(RM.ext_clear(base, np.vstack(pts), self.joint("wrist_extension"), margin),
+                                           0.0, self.ext_max))
         self.log.info(f"base clearance: base top {base_top:.3f} m, gripper {drop:.3f} m below the lift pointing down "
-                      f"-> turn the wrist down at lift >= {lift:.3f} (margin {margin:.3f})")
-        self.ev("base_clear_lift", lift=lift, base_top=base_top, drop=drop, margin=margin)
+                      f"-> turn the wrist down at lift >= {lift:.3f} (margin {margin:.3f}), or anywhere with the "
+                      f"arm out past {self.ext_past_base:.3f}")
+        self.ev("base_clear_lift", lift=lift, base_top=base_top, drop=drop, margin=margin, ext_past_base=self.ext_past_base)
         return lift

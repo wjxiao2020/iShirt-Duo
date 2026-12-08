@@ -143,8 +143,8 @@ class StepMixin:
                 # then lowering straight down dropped the hanging flap onto itself (run 131535: each
                 # sleeve ended as a lump). Peak = lay_height_ratio x half the travel (1.0 would
                 # be the whole flap hanging from the gripper over the fold line).
-                io.lower_to(max(float(io.grasp_point()[2]), z_grasp + self.pickup_lift))
-                peak = max(float(io.grasp_point()[2]), place_z + 0.02,
+                # The pickup lift is the first glide's rise (no separate straight-up goal).
+                peak = max(float(io.grasp_point()[2]) + self.pickup_lift, place_z + 0.02,
                            place_z + self.lay_height_ratio * 0.5 * float(np.linalg.norm(goal - grasp_xy)))
                 io.glide_to(np.r_[grasp_xy + 0.5 * (goal - grasp_xy), peak])
                 io.glide_to(np.r_[goal, place_z + 0.01])
@@ -176,7 +176,7 @@ class StepMixin:
                 self.ev("release", step=label, at=gp, goal_err_cm=round(100 * float(np.linalg.norm(gp[:2] - goal)), 2))
             except Exception as e:  # noqa: BLE001
                 self.ev("release", step=label, error=str(e))
-        io.lower_to(hover)
+        # No hover: Verify's look follows, and its aim_head goes straight up to the look height.
         return True
 
     def _cloth_dist(self, mask, xy):
@@ -270,24 +270,21 @@ class StepMixin:
         self.view.step, self.view.grasp = st["label"], np.asarray(st["grasp"], float)
         self.view.place, self.view.fold_line = G.target_for(st["grasp"], fold), (fold[0], fold[1])
         attempt = self.attempts[k] = self.attempts.get(k, 0) + 1
-        far_look = None
         if attempt == 1 and self.folds_done:
+            # The model is lined up with a look after the last fold before grasping: the base slips
+            # on the drive between grasps and a fold can tug the shirt, so a grasp planned from the
+            # first look can land a few cm off a sleeve corner (run 141120). Verify looks from this
+            # step's look pose (looks_for), so its frame is reused: a separate pre-grasp look only
+            # when there is none after this fold, the base has moved since, or it was taken far
+            # along from this grasp (the 0.4 m drive after a look put the grasp beside the second
+            # sleeve, run 143933).
             gx = float(np.asarray(st["grasp"], float)[0])
-            if abs(gx - getattr(self, "last_look_bx", 0.0)) > self.LOOK_FROM_GRASP_M:
-                far_look = self.look_from(gx)
-        if attempt == 1 and self.folds_done and (self.realigned_folds != len(self.folds_done) or far_look):
-            # Look again before grasping after a fold: the base slips on the drive between grasps
-            # and a fold can tug the shirt, so a grasp planned from the first look can land a few
-            # cm off a sleeve corner (run 141120). Reuses Verify's look when it was after this fold
-            # and taken from about here. A grasp far along the base (the second sleeve, 0.4 m) is
-            # looked at from there: the 0.4 m drive after the look put the grasp beside the sleeve
-            # (run 143933, sleeve not folded).
-            if far_look is not None:
-                self.last_obs = self.observe(purpose="pre_grasp", looks=[far_look])
+            stale = self.last_obs is None or self.obs_folds != len(self.folds_done) or self.base_moved_since_look() \
+                or abs(gx - getattr(self, "last_look_bx", 0.0)) > self.LOOK_FROM_GRASP_M
+            if stale:
+                self.last_obs = self.observe(purpose="pre_grasp", looks=self.looks_for(k))
                 self.obs_folds = len(self.folds_done)
-            elif self.last_obs is None or self.obs_folds != len(self.folds_done):
-                self.last_obs = self.observe(purpose="pre_grasp")
-                self.obs_folds = len(self.folds_done)
+        if attempt == 1 and self.folds_done and (stale or self.realigned_folds != len(self.folds_done)):
             self.realign(self.last_obs, f"{st['label']}: pre-grasp")
             fold = self.folds[st["fold"]]
             self.view.grasp = np.asarray(st["grasp"], float)
@@ -379,13 +376,22 @@ class StepMixin:
         return True
 
     def verify(self, k, final=False):
-        """Execution monitoring: look after every step (that look also feeds the next step's
-        pre-grasp check) and, after a completed fold, score it against the fold model."""
+        """Execution monitoring: look after every step and, after a completed fold, score it against
+        the fold model. The look is taken from the next step's look pose (looks_for), so it is also
+        that step's pre-grasp look; before a Reposition the arm stays in the look pose (the move
+        stows it). FinalInspect reuses the last Verify's frame when nothing has moved since."""
         if k in self.skipped_steps and not final:
             return True
         st = self.steps[k]
         completes = all(s["fold"] != st["fold"] for s in self.steps[k + 1:])
-        obs = self.last_obs = self.observe(purpose="final" if final else "verify")
+        if final and self.last_obs is not None and self.obs_folds == len(self.folds_done) \
+                and not self.base_moved_since_look():
+            obs = self.last_obs
+        else:
+            nxt = k + 1 if k + 1 < len(self.steps) and self.steps[k + 1].get("stance") == st.get("stance") else None
+            obs = self.last_obs = self.observe(purpose="final" if final else "verify",
+                                               looks=None if final or nxt is None else self.looks_for(nxt),
+                                               next_look=not final and nxt is None and k + 1 < len(self.steps))
         self.obs_folds = len(self.folds_done)
         if not completes:
             return True

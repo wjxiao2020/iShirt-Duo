@@ -86,7 +86,7 @@ def test_do_step_grasps_the_re_found_tip():
     real = {2: _off(t.folds[2], 0.025, 4.0), 3: _off(t.folds[3], -0.02, -3.0)}
     flat = t.flat_pts
 
-    def observe(purpose):
+    def observe(purpose, looks=None, **kw):
         t.n_obs += 1
         return G.raster(G.apply_folds(flat, [real.get(i, t.folds[i]) for i in t.folds_done]), *GRID)
 

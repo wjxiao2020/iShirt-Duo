@@ -59,12 +59,16 @@ class LookMixin:
 
     LOOK_FROM_GRASP_M = 0.15  # m: a grasp this far along from the last look gets a new look from there
 
-    def observe(self, purpose="verify", looks=None):
+    def observe(self, purpose="verify", looks=None, next_look=False):
+        """One observation: a head look (or several) -> the cloth's bird's-eye mask. next_look: what
+        follows stows the arm for driving anyway (a Reposition), so the arm stays in the look pose
+        instead of turning down for a grasp (after_look)."""
         bev = None
         self.n_obs = getattr(self, "n_obs", 0) + 1
         for i, look in enumerate(looks or self.looks):
             rgb, K, R, t = self.io.head_look(*look)
             self.last_look_bx = float(look[0])
+            self.look_base = np.asarray(self.io.base_xy_yaw(), float)  # where the base stood for it
             arm = self.io.arm_polyline()  # where the robot's own wrist and gripper are for this look
             if self.rl:
                 self.rl.capture(rgb, K, R, t, obs=self.n_obs, look=i, look_cmd=list(look), purpose=purpose,
@@ -98,8 +102,24 @@ class LookMixin:
                 self.ev("blobs_dropped", obs=self.n_obs, cells=[n for n, _ in dropped], at=at)
                 self.log.warn(f"not the shirt (separate, < {100 * self.blob_min_frac:.0f}% of it), ignored: "
                               + ", ".join(f"{n} cells at ({x:+.2f}, {y:+.2f})" for (n, _), (x, y) in zip(dropped, at)))
-        self.io.after_look()
+        if not next_look:
+            self.io.after_look()
         return bev
+
+    def base_moved_since_look(self, tol=0.02, tol_yaw=0.03):
+        """Has the base moved (> tol m or tol_yaw rad) since the last look?"""
+        b0 = getattr(self, "look_base", None)
+        if b0 is None:
+            return False
+        b = np.asarray(self.io.base_xy_yaw(), float)
+        return bool(np.linalg.norm(b[:2] - b0[:2]) > tol or abs((b[2] - b0[2] + math.pi) % (2 * math.pi) - math.pi) > tol_yaw)
+
+    def looks_for(self, k):
+        """The look before step k's grasp: from the grasp's base x when that is more than
+        LOOK_FROM_GRASP_M along from the default look (None: the default looks)."""
+        gx = float(np.asarray(self.steps[k]["grasp"], float)[0])
+        bx = float(self.looks[0][0]) if self.looks else 0.0
+        return [self.look_from(gx)] if abs(gx - bx) > self.LOOK_FROM_GRASP_M else None
 
     def front_look(self):
         """The one head look from the parking spot, straight out over the arm side at
