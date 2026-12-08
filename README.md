@@ -51,10 +51,11 @@ gamepad/teleop program first; only one process can drive the robot.
 then `Reposition` (drive around the shirt to beyond its hem) and from there both hem corners up to the
 centre, the tip up past the collar, and the left edge onto the right.
 
-**Defaults.** The node's own parameter defaults are this floor setup; the launch file passes only the
-run notes. Override a tunable on the launch line (its `TUNABLE` list), e.g. `grasp_check:=gripper_pos
-grasp_vision:=require` for the post-lift grasp check (gripper camera, ~8 s a grasp; this launch then
-also starts the D405, or add `gripper_camera:=false` if you run it yourself).
+**Defaults.** The node's own parameter defaults (`stretch_fold/config.py`, `FoldConfig`) are this floor
+setup; the launch file passes only the run notes. Override a tunable field on the launch line, e.g.
+`grasp_check:=gripper_pos grasp_vision:=require` for the post-lift grasp check (gripper camera, a few
+seconds a grasp; this launch then also starts the D405, or add `gripper_camera:=false` if you run it
+yourself).
 
 **Perception.** One head look from the parking spot. The aligned depth keeps the pixels on the floor;
 those whose colour differs from the bare floor are cloth, and the camera pose is re-levelled on the
