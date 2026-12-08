@@ -13,13 +13,17 @@ Triangle fold of a shirt on the floor with the real Stretch. Top to bottom; note
       base's side** (`base_cloth_clearance`, a hard limit: the robot stops before moving and says how far to move it),
       hem as close as that allows. Too far out is fine: the robot drives toward it, just enough.
 
-## 2. Code
+## 2. Code (branch `robot-clean`, in its own worktree)
+Never switch branches in the live `~/Desktop/iShirt-Duo` checkout: `robot-clean` lives in the worktree
+`~/Desktop/iShirt-Duo-clean`, with its own build. Use a fresh terminal (not one that sourced another workspace).
 ```bash
-git clone https://github.com/wjxiao2020/iShirt-Duo.git ~/iShirt-Duo   # or: git -C ~/iShirt-Duo pull
-cd ~/iShirt-Duo && git checkout main && git log -1 --oneline
+git -C ~/Desktop/iShirt-Duo fetch origin
+git -C ~/Desktop/iShirt-Duo worktree add ~/Desktop/iShirt-Duo-clean robot-clean   # first time only
+cd ~/Desktop/iShirt-Duo-clean && git pull && git log -1 --oneline
 cd ros2_ws && rosdep install --from-paths src --ignore-src -y --skip-keys "stretch_description"
 colcon build --symlink-install && source install/setup.bash
-ros2 pkg prefix stretch_fold          # must print .../iShirt-Duo/ros2_ws/install/stretch_fold
+ros2 pkg prefix stretch_fold          # must print .../iShirt-Duo-clean/ros2_ws/install/stretch_fold
+PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest src/stretch_fold/test -q -p no:cacheprovider   # all pass, ~15 s
 ```
 
 ## 3. Robot checks (once per power-on, before the driver)
@@ -28,14 +32,14 @@ stretch_system_check.py    # no red in Actuators or Battery; red/yellow battery 
 stretch_robot_home.py      # "robot in use": stretch_free_robot_process.py, then home again
 ```
 
-## 4. Driver and camera (separate terminals that stay open; `source ~/iShirt-Duo/ros2_ws/install/setup.bash` in each)
+## 4. Driver and camera (separate terminals that stay open; `source ~/Desktop/iShirt-Duo-clean/ros2_ws/install/setup.bash` in each)
 ```bash
 ros2 launch stretch_core stretch_driver.launch.py mode:=position broadcast_odom_tf:=True   # terminal 1
 ros2 launch stretch_core d435i_high_resolution.launch.py                                   # terminal 2
 ```
 Don't start the gripper camera; the fold launch does that.
 
-## 5. Fold (terminal 3, hand on the run-stop)
+## 5. Fold (terminal 3, sourced as above, hand on the run-stop)
 ```bash
 ros2 launch stretch_fold fold_robot.launch.py shirt:="white tee" surface:="lab floor" operator:=sean notes:="..."
 ```
@@ -58,7 +62,9 @@ The defaults are the floor setup (`config.FoldConfig`), so pass nothing else. Wh
   on the drive around the shirt, at the stance beyond the hem) the run stops before moving, with what to move.
 - **No grasp check, no edge check**: grasps go where the head camera's model of the shirt puts them. For the
   post-lift check add `grasp_check:=gripper_pos grasp_vision:=require` (a few seconds a grasp; the launch starts the gripper camera).
-- Ends with a `[push_runs]` line: `pushed` is good. `NOT pushed` means the run is safe on the robot; push it in section 6.
+
+After the run:
+- It ends with a `[push_runs]` line: `pushed` is good. `NOT pushed` means the run is safe on the robot; push it in section 6.
 - Label every run, failures too:
   `ros2 run stretch_fold label_run ~/stretch_fold_runs/<run> --success no --notes "..."`
 
@@ -79,12 +85,14 @@ What the current code would plan on a recorded run: `ros2 run stretch_fold repla
 |---|---|
 | Run-stop trips on every move / `joint_lift` timeouts (`error_code=-4`) | Low battery. Charge or use SUPPLY mode; recheck with `stretch_system_check.py`. |
 | Waits forever at `PositionMode` | Driver down: check and restart terminal 1. |
+| "the robot is not homed" / "the runstop is on" | Run `stretch_robot_home.py` / release the run-stop, then rerun. |
 | `Perceive` rejects the shirt | Check `segment_obs*.jpg` (red = cloth). Smooth the shirt so the arm does not hide its collar, rerun. |
 | "out of reach ... move the shirt N cm toward the robot" | Move it that much and rerun (the half fold, steps 3-4, is never skipped). |
 | "the shirt is N cm from the base's side ... move the shirt M cm away" | Move it that much and rerun. If it adds "past the arm's reach", fold the sleeves a little nearer the body. |
 | "the drive around the shirt would pass the folded shirt closer than 8 cm" | Move the shirt ~3 cm away from the robot, or clear the floor past its ends. |
 | `Reposition`: "no stance ... keeps the base 8 cm off the cloth" | Clear the floor around the shirt (or lay it nearer the robot); the message lists what blocked each try. |
 | "wrist roll check failed" at start-up | The fold runs with the jaws unrolled. Note it; check the wrist roll joint (`stretch_system_check.py`). |
+| A wrist roll looks wrong or unsafe | Run-stop, then rerun with `jaw_roll:=false` (roll 0, the jaws close along the base heading as on `main`). |
 | Pinches carpet or misses the cloth | `grasp_dz` in 3 mm steps (lower = bite deeper). |
 | Flaps bunch / drag | `lay_height_ratio:=0.2` / `0.5`. |
 | Run-stop pressed mid-fold | Release, Ctrl-C the fold, rerun. |
