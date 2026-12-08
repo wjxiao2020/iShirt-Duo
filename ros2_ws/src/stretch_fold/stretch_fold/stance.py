@@ -21,11 +21,11 @@ class StanceMixin:
         (the caller re-plans from the moved model); False: the drive would cross the cloth."""
         if not getattr(self, "approach", False):
             return None
-        ends = [self.io.ext_max - self.io.offs[pt][1] for pt in self.pitches if pt in self.io.offs]
+        ends = [hi for _, hi in self.spans()]
         front = [st for st in self.steps if st.get("stance") not in ("side", "side2")]
         if not ends or not front:
             return None
-        reach = max(ends) - 0.02  # the margin side_stance keeps (_side_limits)
+        reach = max(ends)
         bx, by, yaw = self.io.base_xy_yaw()
         pts = np.array([p for st in front for p in (st["grasp"], G.target_for(st["grasp"], self.folds[st["fold"]]))])
         out = -G.to_frame(pts, (bx, by, yaw))[:, 1]  # distance out on the arm side
@@ -101,9 +101,9 @@ class StanceMixin:
 
     def _side_limits(self, stance="side"):
         """side_stance limits: the grasp and place points of the folds still to do from that stance
-        within the arm's reach (2 cm margin), base side >= base_cloth_clearance off the cloth."""
-        ends = [self.io.ext_max - self.io.offs[pt][1] for pt in self.pitches if pt in self.io.offs]
-        return {"max_far": max(ends) - 0.02 if ends else None, "min_standoff": self.side_standoff_min(),
+        within the arm's reach (spans), base side >= base_cloth_clearance off the cloth."""
+        ends = [hi for _, hi in self.spans()]
+        return {"max_far": max(ends) if ends else None, "min_standoff": self.side_standoff_min(),
                 "reach_pts": self.stance_points(stance)}
 
     def stance_points(self, stance):

@@ -23,7 +23,7 @@ class Arm:
     def __init__(self):
         self.p, self.pitch, self.log = np.array([0.0, -0.3, 0.3]), DOWN, []
 
-    def reachable(self, p, margin=0.0, pitch=None):
+    def reachable(self, p, pitch=None, margin=0.0):
         lo, hi = BANDS[self.pitch if pitch is None else pitch]
         return lo - margin <= -p[1] <= hi + margin
 
@@ -128,10 +128,10 @@ def test_overshoot_past_reach_places_at_the_limit_without_dropping():
     mid-carry and the gripper opened in the air. Now the place stops at the reach limit."""
     t = _task(pitches=(DOWN,))
     hi = BANDS[DOWN][1]
-    FoldTask.pick_place(t, np.array([0.0, -0.40]), np.array([0.0, -(hi + 0.005)]), "1/8 sleeve")
+    FoldTask.pick_place(t, np.array([0.0, -0.40]), np.array([0.0, -(hi - 0.005)]), "1/8 sleeve")
     moves = [e for e in t.io.log if e[0] == "move"]
-    assert all(-y <= hi + 0.01 + 1e-9 for _, _, y in moves)
-    assert -moves[-1][2] >= hi  # as far as it reaches, not short
+    assert all(-y <= hi + 1e-9 for _, _, y in moves)
+    assert -moves[-1][2] >= hi - t.REACH_STEP  # as far as it reaches, not short
     assert any(k == "place_clipped" for k, _ in t.events)
     assert t.io.log[-1] == ("grip", False)
 
@@ -159,3 +159,49 @@ def test_failed_carry_lowers_before_letting_go():
         FoldTask.pick_place(t, np.array([0.0, -0.30]), np.array([0.0, -0.50]), "1/8 sleeve")
     assert t.io.log[-1] == ("grip", False)
     assert t.io.p[2] == pytest.approx(t.table_z + t.place_height)  # put down, then released
+
+
+def _gantry(off_y=-0.115, off_z=-0.142, ext=0.30, lift=0.40):
+    """StretchIO with the gantry model at one wrist pitch (base frame = plan frame, no TF)."""
+    from stretch_fold.robot_io import StretchIO
+    io = object.__new__(StretchIO)
+    io.pitch, io.offs, io.ext_max, io.lift_range = DOWN, {DOWN: np.array([0.0, off_y, off_z])}, 0.52, (0.1, 1.09)
+    io._base_frame = lambda p: np.asarray(p, float)
+    q = {"wrist_extension": ext, "joint_lift": lift}
+    io.joint = lambda name: q[name]
+    io.sent = []
+    io.send = lambda joints, **kw: io.sent.append(joints)
+    return io
+
+
+def test_one_margin_for_planning_and_the_retract_zone_is_out():
+    from stretch_fold.arm import EXT_MIN, REACH_MARGIN
+    io = _gantry()
+    near, far = 0.115 + EXT_MIN + REACH_MARGIN, 0.115 + 0.52 - REACH_MARGIN
+    assert io.reachable(np.array([0.0, -(near + 0.001), 0.004]))
+    assert not io.reachable(np.array([0.0, -(near - 0.001), 0.004]))
+    assert not io.reachable(np.array([0.0, -0.177, 0.004]))  # step 6/6's place point: ext 0.062
+    assert io.reachable(np.array([0.0, -(far - 0.001), 0.004]))
+    assert not io.reachable(np.array([0.0, -(far + 0.001), 0.004]))
+
+
+def test_reach_is_tested_at_the_grasp_height_against_the_lift_limit():
+    # A forward pitch raises the grasp centre ~12 cm: with the lift at its low limit it may not get
+    # down to the floor at all, though 3 cm up it would.
+    io = _gantry(off_z=-0.07)
+    assert io.reachable(np.array([0.0, -0.40, 0.03]))
+    assert not io.reachable(np.array([0.0, -0.40, 0.004]))
+    t = _task(pitches=(DOWN,))
+    t.io = io
+    assert not t._reaches(np.array([0.0, -0.40]), DOWN)  # FoldTask asks at grasp height
+
+
+def test_moves_past_the_limits_raise_instead_of_clipping():
+    io = _gantry()
+    with pytest.raises(Unreachable):  # 5 mm past full extension (it used to clip within 1 cm)
+        io.move_to(np.array([0.0, -(0.115 + 0.525), 0.30]))
+    with pytest.raises(Unreachable):  # inside the retract-contact zone
+        io.move_to(np.array([0.0, -(0.115 + 0.02), 0.30]))
+    with pytest.raises(Unreachable):
+        io.glide_plan(np.array([0.0, -(0.115 + 0.525), 0.30]))
+    assert io.sent == []

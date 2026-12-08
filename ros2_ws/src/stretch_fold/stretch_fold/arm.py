@@ -13,6 +13,11 @@ from stretch_fold.errors import Contact, MotionError, Unreachable
 
 PITCH_DOWN = -1.57  # wrist pitch pointing straight down
 TURN_DOWN_Z = 0.16  # m above the surface: lowest grasp-centre height for turning the wrist back down
+# The one reach model (reachable, FoldTask.spans): wrist extension in [EXT_MIN, ext_max], planned
+# REACH_MARGIN inside both ends; the lift within its range at the real height. Moves (move_to,
+# glide_plan) refuse a point past the limits themselves (Unreachable) instead of clipping to them.
+EXT_MIN = 0.045  # m: retracting below this the arm's contact detection trips (seen at 4.5 cm, driver.RETRACT_OK)
+REACH_MARGIN = 0.03  # m inside the extension limits for planning, CheckReach and the place point
 
 
 class ArmMixin:
@@ -80,9 +85,19 @@ class ArmMixin:
         """Lowest lift allowed (the same at every wrist pitch)."""
         return self.lift_range[0]
 
-    def reachable(self, p, margin=0.0, pitch=None):
+    def reachable(self, p, pitch=None):
+        """Plan-frame point p (at its real height) in reach at `pitch`: extension REACH_MARGIN inside
+        [EXT_MIN, ext_max], lift within its range."""
         _, ext, lift = self.ik(p, pitch)
-        return (-margin <= ext <= self.ext_max + margin) and (self.lift_lo(pitch) <= lift <= self.lift_range[1])
+        return (EXT_MIN + REACH_MARGIN <= ext <= self.ext_max - REACH_MARGIN) and \
+            (self.lift_lo(pitch) <= lift <= self.lift_range[1])
+
+    def _check_limits(self, what, p, ext, lift):
+        """Unreachable if a move needs the arm or lift past its limits (no clipping)."""
+        lo, hi = self.lift_lo(), self.lift_range[1]
+        if not (EXT_MIN - 1e-3 <= ext <= self.ext_max + 1e-3) or not (lo - 1e-3 <= lift <= hi + 1e-3):
+            raise Unreachable(f"{what} {np.round(p, 3)} needs extension {ext:.3f} (limits {EXT_MIN:.3f}-{self.ext_max:.3f})"
+                              f" / lift {lift:.3f} ({lo:.3f}-{hi:.3f}) at wrist pitch {self.pitch:.2f}")
 
     def move_to(self, p, order="auto", tol=0.004, max_corrections=4):
         """Gantry move of link_grasp_center to p (plan frame) at the current wrist pitch, closed
@@ -94,11 +109,8 @@ class ArmMixin:
         """
         p = np.asarray(p, float)
         dx, ext, lift = self.ik(p)
-        lo, hi = self.lift_lo(), self.lift_range[1]
-        if not (-0.01 <= ext <= self.ext_max + 0.01) or not (lo - 0.01 <= lift <= hi + 0.01):
-            raise Unreachable(f"target {np.round(p, 3)} needs extension {ext:.3f} / lift {lift:.3f}"
-                              f" at wrist pitch {self.pitch:.2f}")
-        ext, lift = float(np.clip(ext, 0.0, self.ext_max)), float(np.clip(lift, lo, hi))
+        self._check_limits("target", p, ext, lift)
+        ext, lift = float(ext), float(lift)
         arm = {"wrist_extension": ext, "joint_wrist_pitch": self.pitch, "joint_wrist_yaw": 0.0, "joint_wrist_roll": self.roll}
         dur = 1.0 + 2.0 * float(np.linalg.norm(p - self.grasp_point()))
         going_up = lift > self.joint("joint_lift") + 0.005
@@ -119,8 +131,8 @@ class ArmMixin:
                 break
             self.calibrate()
             dx, ext, lift = self.ik(p)
-            self.send({"wrist_extension": float(np.clip(ext, 0.0, self.ext_max)),
-                       "joint_lift": float(np.clip(lift, lo, hi))}, duration=1.0)
+            self._check_limits("target", p, ext, lift)
+            self.send({"wrist_extension": float(ext), "joint_lift": float(lift)}, duration=1.0)
             self.move_base_by(dx)
         return float(np.linalg.norm(p - self.grasp_point()))
 
@@ -136,11 +148,8 @@ class ArmMixin:
         speed is its share of the move, so all of them start and stop together."""
         p = np.asarray(p, float)
         dx, ext, lift = self.ik(p)
-        lo, hi = self.lift_lo(), self.lift_range[1]
-        if not (-0.01 <= ext <= self.ext_max + 0.01) or not (lo - 0.01 <= lift <= hi + 0.01):
-            raise Unreachable(f"glide target {np.round(p, 3)} needs extension {ext:.3f} / lift {lift:.3f}"
-                              f" at wrist pitch {self.pitch:.2f}")
-        ext, lift = float(np.clip(ext, 0.0, self.ext_max)), float(np.clip(lift, lo, hi))
+        self._check_limits("glide target", p, ext, lift)
+        ext, lift = float(ext), float(lift)
         e0, l0 = self.joint("wrist_extension"), self.joint("joint_lift")
         d = np.array([dx, ext - e0, lift - l0])
         dist = float(np.linalg.norm(d))

@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 
 from stretch_fold import geometry as G
-from stretch_fold.arm import PITCH_DOWN
+from stretch_fold.arm import EXT_MIN, PITCH_DOWN, REACH_MARGIN
 
 
 class ReachMixin:
@@ -27,6 +27,29 @@ class ReachMixin:
         io.measure_base_clear_lift(self.base_clearance)
         return True
 
+    def spans(self):
+        """[(near, far)] per measured wrist pitch: how far out from the base centre (on the arm side)
+        the grasp centre reaches, REACH_MARGIN inside the extension limits (the reach model of
+        StretchIO.reachable). A pitch whose lift cannot bring the grasp centre down to grasp height
+        is left out."""
+        io, z = self.io, self.grasp_z(1)
+        out = []
+        for pt in self.pitches:
+            if pt not in io.offs:
+                continue
+            off = io.offs[pt]
+            if not io.lift_range[0] <= z - off[2] <= io.lift_range[1]:
+                continue
+            out.append((EXT_MIN + REACH_MARGIN - off[1], io.ext_max - REACH_MARGIN - off[1]))
+        return out
+
+    @staticmethod
+    def _in_spans(out, spans):
+        """Distances out (from the base centre) all inside one span, or each inside some span (the
+        wrist turns in the air between them)."""
+        return any(all(lo <= d <= hi for d in out) for lo, hi in spans) or \
+            all(any(lo <= d <= hi for lo, hi in spans) for d in out)
+
     def reach_planned(self, k, quiet=False):
         """check_reach for a step done from where the robot is now; side-stance steps (before the
         robot has moved there) are checked against the planned side pose: distance out from the
@@ -34,13 +57,12 @@ class ReachMixin:
         st = self.steps[k]
         if st.get("stance") != "side" or self.side is None or self.side.get("done"):
             return self.check_reach(k)
-        spans = [(-self.io.offs[pt][1], self.io.ext_max - self.io.offs[pt][1]) for pt in self.pitches if pt in self.io.offs]
+        spans = self.spans()
         if not spans:
             return True
         tgt = G.target_for(st["grasp"], self.folds[st["fold"]])
         out = -G.to_frame(np.array([st["grasp"], tgt]), self.side["pose"])[:, 1]  # distance out on the arm side
-        ok = any(all(lo + 0.01 <= d <= hi - 0.01 for d in out) for lo, hi in spans) or \
-            all(any(lo + 0.01 <= d <= hi - 0.01 for lo, hi in spans) for d in out)
+        ok = self._in_spans(out, spans)
         if not ok and not quiet:
             self.log.error(f"{st['label']}: from the side stance, grasp/place {np.round(out, 3)} m out; "
                            "arm reaches " + ", ".join(f"{lo:.2f}-{hi:.2f}" for lo, hi in spans))
@@ -49,7 +71,7 @@ class ReachMixin:
     def stance_out_of_reach(self, pose, ks):
         """Labels (comma-joined, '' if none) of the steps ks whose grasp or place point is out of the
         arm's span from a base at pose (plan frame), by the same test as reach_planned."""
-        spans = [(-self.io.offs[pt][1], self.io.ext_max - self.io.offs[pt][1]) for pt in self.pitches if pt in self.io.offs]
+        spans = self.spans()
         if not spans:
             return ""
         out = []
@@ -57,9 +79,7 @@ class ReachMixin:
             st = self.steps[k]
             tgt = G.target_for(st["grasp"], self.folds[st["fold"]])
             d = -G.to_frame(np.array([st["grasp"], tgt]), pose)[:, 1]  # distance out on the arm side
-            ok = any(all(lo + 0.01 <= x <= hi - 0.01 for x in d) for lo, hi in spans) or \
-                all(any(lo + 0.01 <= x <= hi - 0.01 for lo, hi in spans) for x in d)
-            if not ok:
+            if not self._in_spans(d, spans):
                 out.append(st["label"])
         return ", ".join(out)
 
@@ -107,7 +127,7 @@ class ReachMixin:
             if self.steps[k].get("stance") == "side" and self.side is not None and not self.side.get("done"):
                 pts = G.to_frame(pts, self.side["pose"])
             far = max(far, float(np.max(-pts[:, 1])))  # distance out on the arm side
-        ends = [self.io.ext_max - self.io.offs[pt][1] for pt in self.pitches if pt in self.io.offs]
+        ends = [hi for _, hi in self.spans()]
         reach = max(ends) if ends else None
         labels = [self.steps[k]["label"] for k in out]
         self.ev("plan_out_of_reach", steps=labels, farthest_m=far, reach_m=reach)
@@ -117,9 +137,9 @@ class ReachMixin:
         return False
 
     def _reaches(self, xy, pitch):
-        """Can the gripper at this wrist pitch get 3 cm above the surface at xy?"""
-        z = self.table_z + 0.03
-        return self.io.reachable(np.r_[xy, z], margin=0.01, pitch=pitch)
+        """Can the gripper at this wrist pitch pinch a single layer at xy (StretchIO.reachable at the
+        real grasp height, so the lift's low limit counts)?"""
+        return self.io.reachable(np.r_[xy, self.grasp_z(1)], pitch=pitch)
 
     def pitch_for(self, *xys):
         """First wrist pitch (pointing down, then reach_pitch) that reaches all of these points; None if none does."""

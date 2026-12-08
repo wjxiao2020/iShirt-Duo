@@ -193,8 +193,8 @@ def _task(slip=0.0, gyro=None):
     t.observe = lambda purpose: G.raster(t._cloud(), GX, GY, RES)  # camera sees the model exactly
     t.last_obs = None
     t.obs_folds = t.realigned_folds = 0
-    t.front_ty, t.table_z = -0.52, 0.0
-    t.pitches, io.offs, io.ext_max = [PITCH_DOWN], {PITCH_DOWN: [0.0, -0.12, -0.2]}, 0.75
+    t.front_ty, t.table_z, t.layer_t, t.grasp_dz = -0.52, 0.0, 0.002, 0.0
+    t.pitches, io.offs, io.ext_max, io.lift_range = [PITCH_DOWN], {PITCH_DOWN: [0.0, -0.12, -0.2]}, 0.75, (0.1, 1.09)
     return t, io
 
 
@@ -472,10 +472,10 @@ def test_a_shirt_past_reach_is_driven_to_by_the_shortfall():
     t.approach = True
     t.realigned_folds = len(t.folds_done)
     assert t.approach_shirt() is None  # in reach where it lies
-    ends = [io.ext_max - io.offs[pt][1] for pt in t.pitches if pt in io.offs]
+    reach = max(hi for _, hi in t.spans())
     front = [st for st in t.steps if st.get("stance") not in ("side", "side2")]
     far0 = max(-p[1] for st in front for p in (st["grasp"], G.target_for(st["grasp"], t.folds[st["fold"]])))
-    t.transform_model(lambda xy: xy + [0.0, -(max(ends) - 0.02 - far0) - 0.10])  # laid 10 cm past reach
+    t.transform_model(lambda xy: xy + [0.0, -(reach - far0) - 0.10])  # laid 10 cm past reach
     far = max(-p[1] for st in front for p in (st["grasp"], G.target_for(st["grasp"], t.folds[st["fold"]])))
     y0 = io.base_xy_yaw()[1]
     seen = []
