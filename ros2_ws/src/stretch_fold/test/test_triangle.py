@@ -307,6 +307,9 @@ def _run_124827_step6():
 
 def test_run_124827_step6_misses_by_a_point_too_near_the_base():
     t, io, pose = _run_124827_step6()
+    # A 1 cm grasp slide toward the base (CheckReach does it) moves the place point 1 cm away from it.
+    assert t.stance_reach_misses(pose, [5]) == []
+    t.SLIDE_MAX = 0.0  # without the slide: the miss, and what standing farther out does
     [(label, too_far, gap)] = t.stance_reach_misses(pose, [5])
     assert label.startswith("6/6") and not too_far
     assert gap == pytest.approx(0.001, abs=0.0005)  # the place point 1 mm inside base_keepout

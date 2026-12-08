@@ -288,12 +288,16 @@ def bottom_stance(cloud, v, standoff, base_xy=(0.0, 0.0), turn_clear=0.42, max_f
             "routes": [r for _, r in routes]}
 
 
-def route_problems(cloud, start, route, end, half_width, turn_clear, clearance):
+def route_problems(cloud, start, route, end, half_width, turn_clear, clearance, from_start=False):
     """Cloth in the way of a base route: start -> each turn point in `route` -> end, driving in
     straight lines (base half_width + clearance off the cloth), turning in place at each turn
-    point (turn_clear off the cloth). List of str, empty when the way is clear."""
+    point (turn_clear off the cloth). List of str, empty when the way is clear.
+    from_start: a base already nearer the cloth than clearance may still drive where it never
+    gets nearer than it is at start (a correction away from the cloth)."""
     pts = [np.asarray(p, float)[:2] for p in [start, *route, end]]
     problems = []
+    if from_start and len(cloud):
+        clearance = min(clearance, float(np.min(np.linalg.norm(cloud - pts[0], axis=1))) - half_width)
     for i, (p, q) in enumerate(zip(pts[:-1], pts[1:])):
         d = q - p
         L = float(np.linalg.norm(d))

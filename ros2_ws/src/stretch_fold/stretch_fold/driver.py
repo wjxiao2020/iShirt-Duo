@@ -142,7 +142,7 @@ class DriverMixin:
         return (status == GoalStatus.STATUS_SUCCEEDED and code == 0, status, code, res.result.error_string,
                 round(time.time() - t_send, 2))
 
-    def send(self, joints: dict, duration=2.0, settle=True, speed=None):
+    def send(self, joints: dict, duration=2.0, settle=True, speed=None, _split=False):
         """One FollowJointTrajectory goal (single point). Raises MotionError unless SUCCEEDED.
 
         stretch_driver in position mode ignores `duration` (time_from_start): each joint moves at
@@ -223,6 +223,21 @@ class DriverMixin:
                                   + ", ".join(f"{k} off {d:.3f}" for k, d in off.items()))
                     self.ev("cmd_loose_ok", joints=joints, off=off)
                     return
+                if not _split:
+                    # Run 20261208-132150: the stow's wrist goal (pitch, yaw, roll together) timed out
+                    # after the arm stopped retracting on contact, and the run ended there. Send the
+                    # joints still off target one at a time (one blocked joint then holds up only
+                    # itself); go on if that gets them all within LOOSE_TOL.
+                    still = [k for k, d in off.items() if d >= self.LOOSE_TOL]
+                    self.log.warn(f"goal timed out with {', '.join(still)} off target; sending them one at a time")
+                    self.ev("cmd_split", joints=joints, off=off)
+                    try:
+                        for k in still:
+                            self.send({k: joints[k]}, duration=duration, settle=settle,
+                                      speed=None if speed is None else {k: speed[k]}, _split=True)
+                        return
+                    except MotionError as e:
+                        self.log.warn(f"one joint at a time did not finish it either: {e}")
             msg = f"goal ended status={status} error_code={code} '{err}' for {list(joints)}"
             if cj:
                 raise Contact(msg, cj)

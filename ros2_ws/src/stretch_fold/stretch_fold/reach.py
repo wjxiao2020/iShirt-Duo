@@ -88,7 +88,9 @@ class ReachMixin:
             st = self.steps[k]
             tgt = G.target_for(st["grasp"], self.folds[st["fold"]])
             d = -G.to_frame(np.array([st["grasp"], tgt]), pose)[:, 1]  # distance out on the arm side
-            if not self._in_spans(d, spans):
+            if not self._in_spans(d, spans) and self.slide_into_reach(k, st["grasp"], pose) is None:
+                # (a grasp CheckReach would slide into reach from there is no miss: run 20261208-132405
+                # stopped on hem-corner and edge grasps 1.7 cm past the far reach)
                 too_far = bool(d.max() > far)
                 gap = float(d.max() - far) if too_far else max(float(near - d.min()), 0.0)
                 out.append((st["label"], too_far, gap))
@@ -190,24 +192,32 @@ class ReachMixin:
 
     SLIDE_KEEP = 0.04  # m: ... staying at least this far from the fold line (on the flap)
 
-    def slide_into_reach(self, k, grasp):
+    def slide_into_reach(self, k, grasp, pose=None):
         """A side-stance step whose grasp or place point is just past the arm's reach (the far hem
         corner and third): the nearest point on the same flap, up to SLIDE_MAX toward the robot
-        (+y, the base's drive line), that is in reach. The fold line stays put, so the flap still
-        folds there; only its last few cm trail. None if there is none (or not a side step)."""
+        (toward the base's drive line), that is in reach. The fold line stays put, so the flap still
+        folds there; only its last few cm trail. None if there is none (or not a side step).
+        pose: a base pose to check from (a stance not yet driven to); default where the base is."""
         st = self.steps[k]
         if st.get("stance") not in ("side", "side2"):
             return None
+        if pose is None:
+            yaw = self.io.base_xy_yaw()[2]
+            reaches = lambda g, t: self.step_pitches(g, t) is not None
+        else:
+            yaw, spans = pose[2], self.spans()
+            reaches = lambda g, t: self._in_spans(-G.to_frame(np.array([g, t]), pose)[:, 1], spans)
+        toward = np.array([-np.sin(yaw), np.cos(yaw)])  # the base's +y: from the arm side back to the base
         a, b, side_pt = (np.asarray(p, float) for p in self.folds[st["fold"]])
         d = (b - a) / np.linalg.norm(b - a)
         n = np.array([-d[1], d[0]])
         s = np.sign((side_pt - a) @ n)
         grasp = np.asarray(grasp, float)
         for i in range(1, int(round(self.SLIDE_MAX / self.SLIDE_STEP)) + 1):
-            g = grasp + np.array([0.0, i * self.SLIDE_STEP])
+            g = grasp + i * self.SLIDE_STEP * toward
             if s * ((g - a) @ n) < self.SLIDE_KEEP:
                 return None  # slid off the flap
-            if self.step_pitches(g, G.target_for(g, self.folds[st["fold"]])) is not None:
+            if reaches(g, G.target_for(g, self.folds[st["fold"]])):
                 return g
         return None
 

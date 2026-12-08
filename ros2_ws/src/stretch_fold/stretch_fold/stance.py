@@ -474,12 +474,18 @@ class StanceMixin:
             return False
         if off > self.STANCE_FIX_MAX:
             self.log.warn(f"reposition: the look puts the stance {100 * off:.0f} cm away; not driving on one look")
+            self.ev("stance_fix_refused", off_cm=round(100 * off, 1), problems=["too far to trust one look"])
             return False
         if off >= self.STANCE_TOL:
+            # from_start: run 20261208-132405 arrived 30 cm off with the base nearer the cloth than
+            # the margin, so every correction (even one away from the cloth) read "cloth in the way"
+            # and the base stayed put, out of reach of the next step.
             problems = G.route_problems(self._cloud(), (0.0, 0.0), [], (px, py), self.base_half_width,
-                                        self.base_geom()[1] + self.cloth_margin(), self.cloth_margin())
+                                        self.base_geom()[1] + self.cloth_margin(), self.cloth_margin(),
+                                        from_start=True)
             if problems:
                 self.log.warn(f"reposition: stance {100 * off:.0f} cm off but cloth in the way ({'; '.join(problems)}); staying")
+                self.ev("stance_fix_refused", off_cm=round(100 * off, 1), problems=problems)
                 return False
             self.log.info(f"reposition: stance {100 * px:+.0f} cm along, {100 * py:+.0f} cm to the side, "
                           f"{math.degrees(dyaw):+.0f} deg off (on the shirt): driving onto it")
