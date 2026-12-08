@@ -67,10 +67,20 @@ def test_hem_corners_meet_on_the_centre_line_half_the_width_up():
 def test_tip_goes_3_cm_past_the_collar():
     steps, folds = G.plan_triangle(landmarks())
     tip_line = folds[steps[4]["fold"]]
-    tip = G.target_for(np.array([0.0, COLLAR_Y - H]), tip_line)  # the tip itself, at the hem centre
-    assert tip == pytest.approx([0.0, COLLAR_Y + 0.03], abs=1e-6)
     grasp = G.target_for(steps[4]["grasp"], tip_line)
-    assert grasp[1] > COLLAR_Y  # the grasp lands past the collar too
+    assert grasp[1] == pytest.approx(COLLAR_Y + 0.03, abs=1e-6)  # the point gripped lands 3 cm past
+    tip = G.target_for(np.array([0.0, COLLAR_Y - H]), tip_line)  # the tip itself, past that
+    assert tip[1] == pytest.approx(COLLAR_Y + 0.045, abs=1e-6)
+
+
+def test_tip_goes_past_the_top_of_the_collar_not_the_shoulders():
+    # Operator, 2026-12-08: the tip still landed below the collar. The collar's top stands above
+    # the shoulder line; aim past that.
+    L = landmarks()
+    L["collar_center"] = [0.0, COLLAR_Y + 0.03]
+    steps, folds = G.plan_triangle(L)
+    grasp = G.target_for(steps[4]["grasp"], folds[steps[4]["fold"]])
+    assert grasp[1] == pytest.approx(COLLAR_Y + 0.03 + 0.03, abs=1e-6)
 
 
 def test_last_fold_is_left_edge_onto_right_edge_and_the_fold_ends_small():
@@ -79,7 +89,7 @@ def test_last_fold_is_left_edge_onto_right_edge_and_the_fold_ends_small():
     t = G.target_for(g, folds[steps[5]["fold"]])
     assert g[0] == pytest.approx(-W / 2 + 0.015) and t[0] == pytest.approx(W / 2 - 0.015)
     assert t[1] == pytest.approx(g[1])
-    f = 0.5 * (H + 0.03)
+    f = 0.5 * (H + 0.03 + 0.015)
     assert g[1] - (COLLAR_Y - H) == pytest.approx(0.5 * (f + H))  # half way up what is left
     pts, _ = shirt_pts()
     out = G.apply_folds(pts, folds)
@@ -559,23 +569,30 @@ def test_a_stance_move_that_drifts_is_finished_on_the_shirt():
     assert G.iou(G.raster(t._cloud(), GX, GY, RES), t.observe()) > 0.85
 
 
-def test_the_stance_leaves_the_set_gap_to_the_cloth_it_sees():
-    # The stance's standoff is measured on the fold model; the real hem lay closer and the base
-    # stopped right next to it. On arrival it now keeps stance_gap (5 cm) to the cloth it sees.
+def _gap_run(shift):
+    """Reposition with the real shirt `shift` m closer to the stance (along its arm side) than the
+    model says; the gap left between the base's side and the real cloth beside it."""
     t, io = _task()
-    t.stance_gap = 0.05
+    t.stance_gap = 0.08
     t._save = lambda *a, **k: None
     model = t._cloud().copy()
     sp = t.away_stance(model)
     arm = np.array([np.sin(sp["pose"][2]), -np.cos(sp["pose"][2])])
-    world = model - 0.06 * arm  # the real shirt sits 6 cm closer to the stance than the model says
+    world = model - shift * arm
     t.observe = _camera(io, world)
     assert t.reposition() is True
-    half = t.base_geom()[0]
+    half, reach = t.base_geom()
     q = G.to_frame(world, (io.x, io.y, io.yaw))
-    beside = q[(np.abs(q[:, 0]) <= t.base_geom()[1]) & (q[:, 1] < 0)]
-    gap = float(np.percentile(-beside[:, 1], 1)) - half
-    assert gap == pytest.approx(0.05, abs=0.015)
+    beside = q[(np.abs(q[:, 0]) <= reach) & (q[:, 1] < 0)]
+    return float(np.percentile(-beside[:, 1], 1)) - half
+
+
+def test_the_stance_leaves_the_set_gap_to_the_cloth_it_sees():
+    # The stance's standoff is measured on the fold model; the real hem lay closer and the base
+    # stopped right next to it. On arrival it keeps stance_gap (8 cm, operator 2026-12-08) to the
+    # cloth it sees, whichever side of it the model put it.
+    assert _gap_run(0.05) == pytest.approx(0.08, abs=0.015)  # real hem closer: backs out
+    assert _gap_run(-0.06) == pytest.approx(0.08, abs=0.015)  # real hem farther: drives in
 
 
 def test_the_last_fold_grips_with_the_fingers_turned():

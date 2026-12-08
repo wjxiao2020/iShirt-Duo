@@ -2150,8 +2150,9 @@ class FoldTask:
         return self.base_geom()[0]
 
     def side_standoff_min(self):
-        """Nearest the side stance may stand to the cloth: the base's side plus base_cloth_clearance."""
-        return self.base_half_width + self.base_cloth_clearance
+        """Nearest a stance away from the front may stand to the cloth: the base's side plus
+        base_cloth_clearance, and at least stance_gap (what _hold_gap keeps on arrival)."""
+        return self.base_half_width + max(self.base_cloth_clearance, getattr(self, "stance_gap", None) or 0.0)
 
     def _side_limits(self, stance="side"):
         """side_stance limits: the grasp and place points of the folds still to do from that stance
@@ -3580,7 +3581,7 @@ class FoldNode(Node):
         dp("base_cloth_margin", 0.0)
         # m: the gap a stance leaves between the base's arm side and the nearest cloth the camera sees
         # there (the plan's standoff is measured on the fold model, which can sit a few cm off the shirt)
-        dp("stance_gap", 0.05)
+        dp("stance_gap", 0.08)
         # traj:=smooth carry: lift pickup_lift straight up, peak at lay_height_ratio x half the travel
         # over the fold line, then a diagonal down onto the goal (low folds: the flap stays near the floor)
         dp("lay_height_ratio", 0.3)
