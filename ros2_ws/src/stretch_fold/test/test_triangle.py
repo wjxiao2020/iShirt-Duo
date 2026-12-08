@@ -528,16 +528,42 @@ def test_a_stance_too_close_to_the_cloth_is_refused():
     assert any("standoff" in p for p in t.side_clearance(t._cloud()))
 
 
+CLOSE = round(0.02 / RES)  # cloth_close_m's default, in cells
+
+
 def test_a_small_separate_blob_is_not_the_shirt():
     # Runs 20261207-164945 to 165538: a red strip 10 cm from the base, 24 cells against the
     # shirt's ~40000, stopped every run as "cloth under the base".
     bev = np.zeros((200, 200), bool)
     bev[20:180, 30:150] = True  # the shirt
-    bev[100:120, 160:180] = True  # a piece of it lying apart, 2% of the shirt: kept
+    bev[100:120, 160:180] = True  # a piece of it 3 cm apart (a gap in white cloth): bridged, kept
     bev[5:8, 190:193] = True  # tape
-    m, dropped = G.cloth_components(bev, 0.02)
+    m, dropped = G.cloth_components(bev, CLOSE)
     assert m[100:120, 160:180].all() and m[20:180, 30:150].all() and not m[5:8, 190:193].any()
-    assert len(dropped) == 1 and dropped[0][0] == 9
+    assert len(dropped) == 1 and dropped[0][1] == pytest.approx((6, 191), abs=1)  # the tape, as (row, col)
+
+
+def test_a_folded_stack_full_of_gaps_comes_back_whole():
+    # Run 20261208-130659, step 6: white cloth read as floor, the stack came out in strips; the
+    # grasp snapped 8 cm off the real edge into the nearest wide-enough piece.
+    stack = np.zeros((200, 200), bool)
+    stack[40:160, 40:160] = True
+    seen = stack.copy()
+    seen[60:140, 50:150] = False  # the bright middle missed: an open-ended gap...
+    seen[60:140, 150:153] = False  # ...that reaches the edge, so filling alone would not close it
+    seen[[70, 90, 110, 130], 50:150] = True  # with a few strips of print across it
+    m, dropped = G.cloth_components(seen, CLOSE)
+    assert dropped == [] and m[40:160, 40:160].all() and not m[:35].any()
+
+
+def test_cloth_far_from_the_shirt_is_dropped_however_big():
+    # Run 20261208-132928: a 67 cm2 patch 45 cm off the shirt (3% of it, kept by the old 2% rule)
+    # put the side stance 50 cm out, and steps 5-6 were 20-43 cm past reach.
+    bev = np.zeros((400, 400), bool)
+    bev[100:300, 150:330] = True  # the shirt
+    bev[360:390, 0:40] = True  # the patch, 45 cm away
+    m, dropped = G.cloth_components(bev, CLOSE)
+    assert m[100:300, 150:330].all() and not m[360:390, 0:40].any() and len(dropped) == 1
 
 
 def test_a_shirt_past_reach_is_driven_to_by_the_shortfall():
@@ -650,3 +676,13 @@ def test_first_grasp_moves_out_toward_the_cuff():
     assert float((end - g) @ (-st["close_dir"])) == pytest.approx(0.005, abs=1e-6)
     t.first_grasp_out = 0.0
     assert t.first_grasp_outward(st, chosen) is chosen
+
+
+def test_before_any_fold_the_outline_keeps_its_inward_corners():
+    # The flat shirt's shoulders and armpits are inward corners; bridging gaps rounded them off and
+    # moved the landmarks up to 3 cm (run 20261208-132928), so the Perceive look is not closed.
+    pts, m = shirt_pts()
+    kept, dropped = G.cloth_components(m, 0)
+    assert dropped == [] and (kept == m).all()
+    closed, _ = G.cloth_components(m, CLOSE)
+    assert (closed & ~m).any()  # what closing would have added: the armpit corners

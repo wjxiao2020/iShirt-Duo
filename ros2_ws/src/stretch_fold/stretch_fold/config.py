@@ -50,8 +50,10 @@ class FoldConfig:
     table_z: float = field(default=0.0, metadata=TUNE)  # surface height (m): the floor
     layer_thickness: float = field(default=0.002, metadata=TUNE)  # one t-shirt layer
     shirt_min_iou: float = 0.6  # reject landmark sets whose template fit is worse
-    # Mask pieces smaller than this fraction of the largest are not the shirt (tape, a sock, glare).
-    blob_min_frac: float = 0.02
+    # m: each look's cloth mask has gaps up to twice this bridged and its holes filled (white cloth
+    # reads as floor in patches), once something is folded; then only the largest piece is the shirt
+    # (G.cloth_components)
+    cloth_close_m: float = 0.02
     # ---- looks
     front_look_target_y: float = -0.52  # aim point (plan y) of the front look
     # Lift height for the front look: the arm hangs in the camera's view, and the lower it is, the

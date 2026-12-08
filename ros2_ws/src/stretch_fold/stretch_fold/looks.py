@@ -95,12 +95,15 @@ class LookMixin:
                 b &= ~near
             bev = b if bev is None else (bev | b)
         if bev is not None:
-            bev, dropped = G.cloth_components(bev, getattr(self, "blob_min_frac", 0.0))
+            # Gaps are bridged only once something is folded: the flat shirt's inward corners
+            # (shoulders, armpits) are landmarks, and closing rounds them off (up to 3 cm, run 20261208-132928).
+            close = getattr(self, "cloth_close_m", 0.0) if getattr(self, "folds_done", None) else 0.0
+            bev, dropped = G.cloth_components(bev, int(round(close / self.grid[2])))
             if dropped:
                 gx, gy, res = self.grid
                 at = [[round(gx[0] + c * res, 3), round(gy[0] + r * res, 3)] for _, (r, c) in dropped]
                 self.ev("blobs_dropped", obs=self.n_obs, cells=[n for n, _ in dropped], at=at)
-                self.log.warn(f"not the shirt (separate, < {100 * self.blob_min_frac:.0f}% of it), ignored: "
+                self.log.warn("not the shirt (apart from the largest piece), ignored: "
                               + ", ".join(f"{n} cells at ({x:+.2f}, {y:+.2f})" for (n, _), (x, y) in zip(dropped, at)))
         if not next_look:
             self.io.after_look()

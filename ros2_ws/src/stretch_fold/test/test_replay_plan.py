@@ -33,7 +33,7 @@ def test_a_strip_of_tape_by_the_base_only_plans_once_dropped():
     tape = G.raster(np.array([[x, -0.20] for x in np.arange(-0.10, -0.04, 0.003)]), *GRID)
     p = RP.replay_plan([], {1: (bev | tape, "perceive")})
     assert not p["plans"] and any("move the shirt" in w for w in p["why"])
-    kept, dropped = G.cloth_components(bev | tape, 0.02)
+    kept, dropped = G.cloth_components(bev | tape, round(0.02 / GRID[2]))
     assert dropped and RP.replay_plan([], {1: (kept, "perceive")})["plans"]
 
 

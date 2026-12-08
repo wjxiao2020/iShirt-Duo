@@ -43,20 +43,28 @@ def mask_points(bev, grid_x, grid_y, res):
     return np.c_[grid_x[0] + c * res, grid_y[0] + r * res]
 
 
-def cloth_components(bev, min_frac):
-    """The cloth in a bird's-eye mask: its connected pieces at least min_frac of the largest one.
-    Returns (mask, dropped): dropped lists the other pieces as (cells, (row, col) centroid). A small
-    blob that is not the floor's colour (a strip of red tape 10 cm from the base, runs
-    20261207-164945 to 165538) is not the shirt, and planning around it as cloth stopped the run."""
+def cloth_components(bev, close_cells):
+    """The shirt in a bird's-eye mask: gaps up to 2 x close_cells bridged (a morphological close;
+    0: none), holes filled, then only the largest piece. Returns (mask, dropped): dropped lists the other
+    pieces as (cells, (row, col) centroid).
+    Bright white cloth reads as floor in patches: the folded stack of run 20261208-130659 came out
+    as three pieces full of gaps, and the grasp snapped 8 cm into it off the real edge; closed and
+    filled, the snap moved it 1 cm. Anything still apart is not the shirt: a strip of red tape by
+    the base (runs 20261207-164945 to 165538), something 45 cm off at the edge of the view that
+    put the side stance 50 cm out (run 20261208-132928)."""
     import cv2
+    from scipy import ndimage
     b = np.asarray(bev).astype(np.uint8)
+    if close_cells > 0:
+        k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * close_cells + 1, 2 * close_cells + 1))
+        b = cv2.morphologyEx(b, cv2.MORPH_CLOSE, k)
+    b = ndimage.binary_fill_holes(b).astype(np.uint8)
     n, lbl, st, cen = cv2.connectedComponentsWithStats(b, connectivity=8)
     if n <= 2:
-        return np.asarray(bev, bool), []
-    areas = st[1:, cv2.CC_STAT_AREA]
-    keep = np.flatnonzero(areas >= min_frac * areas.max()) + 1
-    dropped = [(int(st[i, cv2.CC_STAT_AREA]), (float(cen[i, 1]), float(cen[i, 0]))) for i in range(1, n) if i not in keep]
-    return np.isin(lbl, keep), dropped
+        return b.astype(bool), []
+    keep = 1 + int(np.argmax(st[1:, cv2.CC_STAT_AREA]))
+    dropped = [(int(st[i, cv2.CC_STAT_AREA]), (float(cen[i, 1]), float(cen[i, 0]))) for i in range(1, n) if i != keep]
+    return lbl == keep, dropped
 
 
 def reflect(xy, a, b, side_point):

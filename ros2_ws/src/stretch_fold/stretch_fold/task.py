@@ -54,7 +54,7 @@ class FoldTask(LookMixin, ReachMixin, StanceMixin, HeadingMixin, RegistrationMix
         self.lay_height_ratio, self.pickup_lift = p("lay_height_ratio"), p("pickup_lift")
         self.side = None  # side stance (G.side_stance), set in plan()
         self.shirt_min_iou = p("shirt_min_iou")
-        self.blob_min_frac, self.approach = p("blob_min_frac"), p("approach")
+        self.cloth_close_m, self.approach = p("cloth_close_m"), p("approach")
         self.refind_on = p("refind")
         self.jaw_roll_on = p("jaw_roll")  # roll the jaws across the edge (StretchIO.measure_jaw / roll_jaws)
         self._refound = {}  # step index -> observation it was last re-found on

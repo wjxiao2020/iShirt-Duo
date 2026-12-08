@@ -46,12 +46,13 @@ def _stats(v):
             "min": round(float(v.min()), 3)}
 
 
-def observation_masks(captures, surface_z_default=0.0, blob_min_frac=None):
+def observation_masks(captures, surface_z_default=0.0, cloth_close_m=None):
     """{obs index: (bird's-eye mask, purpose)} rebuilt from the saved captures, as observe() builds
     them on the robot (the arm mask aside: the wrist's pose is not saved), small separate blobs
-    dropped (blob_min_frac, default today's). Captures without a depth image cannot be segmented
+    closed, filled and cut to the largest piece (cloth_close_m, default today's). Captures without a depth image cannot be segmented
     and are left out."""
-    frac = config.defaults()["blob_min_frac"] if blob_min_frac is None else blob_min_frac
+    close_m = config.defaults()["cloth_close_m"] if cloth_close_m is None else cloth_close_m
+    close_cells = int(round(close_m / GRID[2]))
     out = {}
     for c in captures:
         if c.get("depth_m") is None:
@@ -62,7 +63,8 @@ def observation_masks(captures, surface_z_default=0.0, blob_min_frac=None):
         b, _ = G.birdseye(m, c["K"], R, c["t"], z, *GRID)
         prev = out.get(c["obs"])
         out[c["obs"]] = ((prev[0] | b) if prev else b, c.get("purpose", ""))
-    return {k: (G.cloth_components(b, frac)[0], p) for k, (b, p) in out.items()}
+    # Gaps bridged after the first fold only (looks.observe): the Perceive look is of the flat shirt.
+    return {k: (G.cloth_components(b, 0 if p == "perceive" else close_cells)[0], p) for k, (b, p) in out.items()}
 
 
 def _lm_err_cm(a, b):
