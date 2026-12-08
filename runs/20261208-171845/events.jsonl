@@ -1,0 +1,10 @@
+{"t": 0.018, "kind": "run_start"}
+{"t": 0.272, "kind": "bt", "node": "PositionMode", "phase": "start"}
+{"t": 2.568, "kind": "bt", "node": "PositionMode", "phase": "end", "result": "SUCCESS", "error": null}
+{"t": 2.673, "kind": "bt", "node": "AnchorHere", "phase": "start"}
+{"t": 2.686, "kind": "reanchor", "origin_in_odom": [-1.1196660463942367, 0.3319580330068594, -3.0805579352743386]}
+{"t": 2.686, "kind": "bt", "node": "AnchorHere", "phase": "end", "result": "SUCCESS", "error": null}
+{"t": 2.875, "kind": "bt", "node": "CalibrateGripper", "phase": "start"}
+{"t": 12.918, "kind": "cmd", "joints": {"joint_gripper_finger_left": -0.3}, "duration": 0.8, "status": 6, "error_code": -4, "dt": 10.02}
+{"t": 12.92, "kind": "bt", "node": "CalibrateGripper", "phase": "end", "result": "FAILURE", "error": "MotionError: goal ended status=6 error_code=-4 'Time to execute the current goal point = <trajectory_msgs.msg.JointTrajectoryPoint(positions=[-0.3], velocities=[], accelerations=[], effort=[], time_from_start=builtin_interfaces.msg.Duration(sec=0, nanosec=800000000))> exceeded the default_goal_timeout = 10.0' for ['joint_gripper_finger_left']"}
+{"t": 13.087, "kind": "run_end", "status": "FAILURE", "steps_planned": 0, "pick_places": 0, "folds_done": 0, "grasp_failures": [], "observed_iou_last": null, "gripper_empty": null, "table_z_used": 0.0, "table_measured": null}

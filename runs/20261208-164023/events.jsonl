@@ -1,0 +1,5 @@
+{"t": 0.01, "kind": "run_start"}
+{"t": 0.24, "kind": "bt", "node": "PositionMode", "phase": "start"}
+{"t": 0.543, "kind": "driver_state", "mode": "position", "homed": true, "runstopped": true}
+{"t": 0.547, "kind": "bt", "node": "PositionMode", "phase": "end", "result": "FAILURE", "error": "MotionError: the runstop is on: release it (the button on the robot's head) and start again"}
+{"t": 0.642, "kind": "run_end", "status": "FAILURE", "steps_planned": 0, "pick_places": 0, "folds_done": 0, "grasp_failures": [], "observed_iou_last": null, "gripper_empty": null, "table_z_used": 0.0}
