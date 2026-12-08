@@ -153,10 +153,8 @@ def shirt_axes(L):
 def plan_triangle(L, inset=0.015, overshoot=0.03):
     """Fold in six pick-places :
 
-    1-2. Each sleeve: the middle of the cuff edge, `inset` in toward the body, over a line
-         parallel to the centre line at that side's seam (the outer of armpit and hem corner), so
-         both sleeves lie flat along the sides and the two folds are parallel. (The armpit-shoulder
-         line, used before, slants in toward the collar, so the sleeves went over at an angle.)
+    1-2. Each sleeve: the middle of the cuff edge, `inset` in toward the body, over the
+         armpit-shoulder line.
     3-4. Each hem corner up and in at 45 degrees to the centre line, half the hem width above
          the hem: the two flaps make a triangle with its tip at the hem centre.
     5.   The tip up to `overshoot` past the shoulder line (the collar), so it lies on top of the
@@ -177,21 +175,15 @@ def plan_triangle(L, inset=0.015, overshoot=0.03):
     sides = []
     for name in ("left", "right"):
         end = P.get(f"sleeve_{name}_end", P.get(f"sleeve_{name}_high", P.get(f"sleeve_{name}_top")))
-        sides.append((end, P[f"armpit_{name}"], P[f"hem_{name}"]))
+        sides.append((end, P[f"armpit_{name}"], P[f"shoulder_{name}"]))
     sides.sort(key=lambda s: s[0][0])
     folds, steps = [], []
-    for i, (end, arm, hem) in enumerate(sides):
-        # The side seam, across the shirt (u) from the centre line: the outer of armpit and hem
-        # corner, so the fold line runs along the body's side and no body cloth is on the flap side.
-        s_end = float((end - c) @ u)
-        side = 1.0 if s_end > 0 else -1.0
-        s_line = side * max(side * float((arm - c) @ u), side * float((hem - c) @ u))
-        a, b = at(s_line, 0.0), at(s_line, 1.0)  # parallel to the centre line
-        # In from the cuff straight across toward the fold line (across the cuff edge), at most half way.
-        n = abs(s_line - s_end)
-        d = -side * u
-        grasp = end + min(inset, 0.5 * n) * d
-        folds.append((a, b, end))
+    for i, (end, arm, sh) in enumerate(sides):
+        # In from the cuff toward the middle of the fold line, at most half way there.
+        d = 0.5 * (arm + sh) - end
+        n = float(np.linalg.norm(d))
+        grasp = end + min(inset, 0.5 * n) * d / max(n, 1e-9)
+        folds.append((arm, sh, end))
         steps.append({"label": f"{i + 1}/6 {'Left' if i == 0 else 'Right'} sleeve over", "grasp": grasp,
                       "anchor": end, "fold": i, "stance": "front", "close_dir": unit(d)})
     h = 0.5 * W  # 45 degrees: the corners meet half the hem width above the hem

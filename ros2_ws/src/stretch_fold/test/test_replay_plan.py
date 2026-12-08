@@ -37,16 +37,9 @@ def test_a_strip_of_tape_by_the_base_only_plans_once_dropped():
     assert dropped and RP.replay_plan([], {1: (kept, "perceive")})["plans"]
 
 
-def test_folded_sleeves_stay_inside_the_sides_so_only_the_shirt_itself_can_be_too_near():
-    # With the sleeves folded over the armpit-shoulder line, they slanted in toward the collar (the
-    # robot's side), and a shirt 0.30 m out was stopped before the first fold: the drive around
-    # the shirt would pass the folded sleeves too close. Folded parallel to the centre line at the
-    # side seams, they lie inside the body and come no nearer the robot than it, so that shirt
-    # plans, and a shirt really too near is stopped by the front clearance before anything moves.
+def test_a_shirt_whose_folded_sleeves_crowd_the_route_stops_before_the_first_fold():
     import importlib
     T = importlib.import_module("test_triangle")
     pts, _ = T.shirt_pts()
-    p = RP.replay_plan([], {1: (G.raster(pts + [0.0, -0.10], *GRID), "perceive")})
-    assert p["plans"], p["why"]
-    p = RP.replay_plan([], {1: (G.raster(pts + [0.0, -0.05], *GRID), "perceive")})
-    assert not p["plans"] and any("move the shirt" in w for w in p["why"])
+    p = RP.replay_plan([], {1: (G.raster(pts + [0.0, -0.10], *GRID), "perceive")})  # 2 cm nearer
+    assert not p["plans"] and any("drive around the shirt" in w for w in p["why"])
