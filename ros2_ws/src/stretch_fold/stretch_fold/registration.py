@@ -31,7 +31,6 @@ class RegistrationMixin:
         if len(seen) < 50 or not len(cloud):
             return None
         d = seen.mean(0) - cloud.mean(0)
-        res = self.grid[2]
         before = G.iou(G.raster(cloud, *self.grid), obs)
         after = G.iou(G.raster(cloud + d, *self.grid), obs)
         self.ev("centre_on", why=why, shift=d, iou_before=before, iou_after=after, applied=bool(after > before))

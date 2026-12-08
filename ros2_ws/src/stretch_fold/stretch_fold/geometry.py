@@ -201,8 +201,8 @@ def plan_triangle(L, inset=0.015, overshoot=0.03):
     return steps, folds
 
 
-# ---- rectangle fold (fold_style:=rectangle): same lay-out and stances as the triangle fold,
-# but folded into a W/2 x H/2 rectangle
+# ---- stances: where the base stands for the steps out of reach from where it parked, and the
+# route there
 
 
 def to_frame(xy, pose):

@@ -153,7 +153,7 @@ class StanceMixin:
         along the new heading."""
         c = self.base_cloth_clearance if clearance is None else clearance
         sp, problems = self.side, []
-        (tx, ty), (px, py, yaw) = sp["turn"], sp["pose"]
+        (tx, ty), (px, py, _) = sp["turn"], sp["pose"]
         bx, by, _ = self.io.base_xy_yaw()
         # The stance's own drive line (the carries drive along it): the standoff from the nearest cloth.
         if sp.get("standoff", self.side_standoff) < self.base_half_width + c - 1e-6:
@@ -207,7 +207,6 @@ class StanceMixin:
         predicted shirt onto what the camera sees (corrects the odometry of the move)."""
         if self.side is None or self.side.get("done"):
             return True
-        io = self.io
         # First line the model up with the last look (Verify's, after the last front fold): the
         # sleeve folds push the shirt away from the robot (3 cm by step 2 in run 142757). Without
         # this the stale model's near edge set the drive line, and the robot stood 7 cm too far

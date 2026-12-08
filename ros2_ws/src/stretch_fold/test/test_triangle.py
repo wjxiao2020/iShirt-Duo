@@ -488,8 +488,6 @@ def test_a_shirt_past_reach_is_driven_to_by_the_shortfall():
     front = [st for st in t.steps if st.get("stance") not in ("side", "side2")]
     far0 = max(-p[1] for st in front for p in (st["grasp"], G.target_for(st["grasp"], t.folds[st["fold"]])))
     t.transform_model(lambda xy: xy + [0.0, -(reach - far0) - 0.10])  # laid 10 cm past reach
-    far = max(-p[1] for st in front for p in (st["grasp"], G.target_for(st["grasp"], t.folds[st["fold"]])))
-    y0 = io.base_xy_yaw()[1]
     seen = []
     t.ev = lambda kind, **d: seen.append((kind, d))
     assert t.approach_shirt() is True

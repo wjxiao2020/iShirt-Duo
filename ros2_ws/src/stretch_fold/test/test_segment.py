@@ -49,7 +49,6 @@ def render(towel_c=(0.02, -0.38), towel_deg=6.0, towel_rgb=(200, 186, 160), side
         rgb[towel] = towel_rgb
     rgb = rgb * ((1 - shade) + shade * u / W)[..., None] + rng.normal(0, 3, rgb.shape)
     depth = depth - 0.003 * towel + rng.normal(0, 0.004, depth.shape)
-    truth = cv2.boxPoints((tuple(towel_c), (side, side), towel_deg))
     return np.clip(rgb, 0, 255).astype(np.uint8), depth, K, R, cam
 
 

@@ -226,7 +226,7 @@ class ArmMixin:
             except MotionError as e:
                 if "error_code=-4" not in str(e):  # base stalled short: move_to corrects
                     raise
-                self.log.warn(f"glide segment timed out; continuing from where it stopped")
+                self.log.warn("glide segment timed out; continuing from where it stopped")
                 self.ev("glide_timeout", joints=joints)
             self.wait_settled(targets={k: v for k, v in joints.items() if k != "translate_mobile_base"},
                               base_goal=np.array([bx + dx * math.cos(yaw), by + dx * math.sin(yaw)]) if dx else None)
