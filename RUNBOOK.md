@@ -58,6 +58,9 @@ The defaults are the floor setup (`config.FoldConfig`), so pass nothing else. Wh
 - **One look per step**: Verify looks from where the next grasp is and that look is reused for it. After a release
   the arm goes straight up to the look height; after a look the wrist turns down just past the base's side, ~6 cm
   over the floor. Keep feet clear of the base's arm side.
+- **Base slip**: plain drives on carpet slip (6-9 cm on the 0.4 m drive after the first sleeve, runs 12-08). Verify
+  lines the shirt model up with its look and logs `the shirt is N cm behind/ahead of where the robot thought (base
+  slip ...)`; the fold score is taken after that. Slip of more than ~10 cm is worth noting in the run's label.
 - **Clearance is a hard limit**: if the base would pass the cloth closer than 8 cm (where it drives for the sleeves,
   on the drive around the shirt, at the stance beyond the hem) the run stops before moving, with what to move.
 - **No grasp check, no edge check**: grasps go where the head camera's model of the shirt puts them. For the

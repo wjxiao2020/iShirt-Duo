@@ -153,14 +153,17 @@ def shirt_axes(L):
 def plan_triangle(L, inset=0.015, overshoot=0.03):
     """Fold in six pick-places :
 
-    1-2. Each sleeve: the middle of the cuff edge, `inset` in toward the body, over the
-         armpit-shoulder line.
+    1-2. Each sleeve: the middle of the cuff edge, `inset` in toward the body, over a line
+         parallel to the centre line at that side's seam (the outer of armpit and hem corner), so
+         both sleeves lie flat along the sides and the two folds are parallel. (The armpit-shoulder
+         line, used before, slants in toward the collar, so the sleeves went over at an angle.)
     3-4. Each hem corner up and in at 45 degrees to the centre line, half the hem width above
          the hem: the two flaps make a triangle with its tip at the hem centre.
     5.   The tip up to `overshoot` past the shoulder line (the collar), so it lies on top of the
          collar, not tucked under it.
     6.   The middle of the left edge all the way over onto the right edge (fold line: the centre
-         line).
+         line). "edge_mid": before grasping, the grasp is put at the middle of the side as seen
+         (edge_middle), not where the model expects it.
 
     Steps carry "stance": "front" (sleeves, from where the robot parks) or "side" (the rest,
     after FoldTask.reposition has moved the robot to the shirt's -x side), and "close_dir": the unit
@@ -174,15 +177,21 @@ def plan_triangle(L, inset=0.015, overshoot=0.03):
     sides = []
     for name in ("left", "right"):
         end = P.get(f"sleeve_{name}_end", P.get(f"sleeve_{name}_high", P.get(f"sleeve_{name}_top")))
-        sides.append((end, P[f"armpit_{name}"], P[f"shoulder_{name}"]))
+        sides.append((end, P[f"armpit_{name}"], P[f"hem_{name}"]))
     sides.sort(key=lambda s: s[0][0])
     folds, steps = [], []
-    for i, (end, arm, sh) in enumerate(sides):
-        # In from the cuff toward the middle of the fold line, at most half way there.
-        d = 0.5 * (arm + sh) - end
-        n = float(np.linalg.norm(d))
-        grasp = end + min(inset, 0.5 * n) * d / max(n, 1e-9)
-        folds.append((arm, sh, end))
+    for i, (end, arm, hem) in enumerate(sides):
+        # The side seam, across the shirt (u) from the centre line: the outer of armpit and hem
+        # corner, so the fold line runs along the body's side and no body cloth is on the flap side.
+        s_end = float((end - c) @ u)
+        side = 1.0 if s_end > 0 else -1.0
+        s_line = side * max(side * float((arm - c) @ u), side * float((hem - c) @ u))
+        a, b = at(s_line, 0.0), at(s_line, 1.0)  # parallel to the centre line
+        # In from the cuff straight across toward the fold line (across the cuff edge), at most half way.
+        n = abs(s_line - s_end)
+        d = -side * u
+        grasp = end + min(inset, 0.5 * n) * d
+        folds.append((a, b, end))
         steps.append({"label": f"{i + 1}/6 {'Left' if i == 0 else 'Right'} sleeve over", "grasp": grasp,
                       "anchor": end, "fold": i, "stance": "front", "close_dir": unit(d)})
     h = 0.5 * W  # 45 degrees: the corners meet half the hem width above the hem
@@ -205,8 +214,40 @@ def plan_triangle(L, inset=0.015, overshoot=0.03):
     # Steps 3-4 make the triangle every later fold is laid on: without one of them the rest folds a
     # half-made shape, so they are never skipped, the fold stops instead.
     steps += [{"label": lab, "grasp": g, "anchor": a, "fold": f_, "stance": "side", "close_dir": cd,
-               **({"required": True} if f_ in (2, 3) else {})} for lab, g, f_, a, cd in side]
+               **({"required": True} if f_ in (2, 3) else {}), **({"edge_mid": True} if f_ == 5 else {})}
+              for lab, g, f_, a, cd in side]
     return steps, folds
+
+
+def edge_middle(obs, grid, fold, inset=0.015, band=0.015, min_pts=50):
+    """The middle of the flap's outer edge in a look: the cloth on the flap side of the fold line
+    (fold = (a, b, flap side point)), its extent along the line (robust ends), and at half way the
+    edge farthest out from the line. Returns (anchor on the edge, grasp `inset` in from it toward the
+    line) or None when too little cloth is seen there. Step 6 grasps here: the folded stack's side
+    is not where the model puts it (the hem corners and tip bunch and slide), and a grasp off the
+    middle swings the flap over crooked."""
+    a, b, sp = (np.asarray(p, float) for p in fold)
+    d = (b - a) / max(float(np.linalg.norm(b - a)), 1e-9)
+    n = np.array([-d[1], d[0]])
+    if (sp - a) @ n < 0:
+        n = -n
+    P = mask_points(obs, *grid)
+    if not len(P):
+        return None
+    out, along = (P - a) @ n, (P - a) @ d
+    flap = out > 0
+    if flap.sum() < min_pts:
+        return None
+    lo, hi = np.percentile(along[flap], [1, 99])
+    mid = 0.5 * (lo + hi)
+    near = flap & (np.abs(along - mid) < band)
+    if near.sum() < 5:
+        return None
+    e = float(np.percentile(out[near], 98))  # the edge, robust to a speck
+    if e < 2 * inset:
+        return None
+    anchor = a + mid * d + e * n
+    return anchor, anchor - inset * n
 
 
 # ---- stances: where the base stands for the steps out of reach from where it parked, and the

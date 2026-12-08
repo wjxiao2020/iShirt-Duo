@@ -54,6 +54,40 @@ def test_one_look_per_step_verify_is_the_next_pre_grasp_look():
     assert len(seen) == 3 and seen[2]["purpose"] == "pre_grasp"
 
 
+def test_verify_corrects_base_slip_before_scoring_the_fold():
+    # Runs 20261208-124827..134645: the sleeve was laid where planned, then the 0.4 m drive to the
+    # next look slipped 6-9 cm along the base's x. Verify scored the slip (IoU 0.73-0.81), and the
+    # model stayed off until the next grasp. Now Verify lines the model up with its look first.
+    t, io, seen = _looking_task()
+    events = []
+    t.ev = lambda kind, **d: events.append((kind, d))
+    t.realigned_folds = 0
+    t.do_step(0)
+    slip = np.array([-0.06, 0.0])  # the shirt seen 6 cm behind along the drive (+x)
+    t.observe = lambda purpose, looks=None, next_look=False: G.raster(t._cloud() + slip, GX, GY, RES)
+    before = t._cloud().mean(0)
+    t.verify(0)
+    assert t._cloud().mean(0) - before == pytest.approx(slip, abs=0.01)  # the model followed the shirt
+    kinds = [k for k, _ in events]
+    assert "base_slip" in kinds
+    d = dict(events)["base_slip"]
+    assert d["along_cm"] == pytest.approx(-6.0, abs=1.0) and abs(d["across_cm"]) < 1.0
+    v = dict(events)["verify"]
+    assert v["observed_iou"] > 0.95 > v["observed_iou_unaligned"]  # the fold is scored, not the slip
+    assert t.realigned_folds == len(t.folds_done)  # the next grasp needs no second registration
+
+
+def test_verify_without_slip_reports_none():
+    t, io, seen = _looking_task()
+    events = []
+    t.ev = lambda kind, **d: events.append((kind, d))
+    t.realigned_folds = 0
+    t.do_step(0)
+    t.verify(0)
+    assert "base_slip" not in [k for k, _ in events]
+    assert dict(events)["verify"]["observed_iou"] > 0.95
+
+
 def test_final_inspect_reuses_the_last_verify_frame():
     t, io, seen = _looking_task()
     t.folds_done = list(range(len(t.folds)))

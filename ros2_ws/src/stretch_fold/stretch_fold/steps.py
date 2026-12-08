@@ -319,6 +319,20 @@ class StepMixin:
             fold = self.folds[st["fold"]]
             self.view.grasp = np.asarray(st["grasp"], float)
             self.view.place, self.view.fold_line = G.target_for(st["grasp"], fold), (fold[0], fold[1])
+        if st.get("edge_mid") and self.last_obs is not None and self.last_obs.any():
+            # The last fold: grasp the middle of the side as it is now, so the flap goes over straight.
+            found = G.edge_middle(self.last_obs, self.grid, fold)
+            if found is None:
+                self.log.warn(f"{st['label']}: side not seen well enough; grasping where the model puts it")
+                self.ev("edge_mid", step=st["label"], applied=False)
+            else:
+                anchor, g = found
+                moved = float(np.linalg.norm(g - np.asarray(st["grasp"], float)))
+                st["anchor"], st["grasp"] = anchor, g
+                self.log.info(f"{st['label']}: grasp at the middle of the side ({100 * moved:.1f} cm from the model's)")
+                self.ev("edge_mid", step=st["label"], applied=True, anchor=anchor, grasp=g, moved_cm=round(100 * moved, 1))
+                self.view.grasp = np.asarray(g, float)
+                self.view.place = G.target_for(g, fold)
         grasp = np.asarray(st["grasp"], float)
         # Did the previous attempt at this step close on nothing (post-lift check)?
         post_lift_miss = attempt > 1 and any(f.get("step") == st["label"] and f.get("post_lift")
@@ -393,6 +407,29 @@ class StepMixin:
             self.folds_done.append(f)
         return True
 
+    SLIP_LOG_M = 0.02  # m: a correction at least this large is reported as base slip
+
+    def _verify_realign(self, obs, label):
+        """realign on Verify's look; returns the correction applied along the base's drive axis
+        and across it [cm] (None if nothing was applied) and logs a base_slip event when it is
+        SLIP_LOG_M or more."""
+        before = self._cloud().mean(0)
+        reg = self.realign(obs, f"{label}: verify")
+        moved = self._cloud().mean(0) - before
+        if float(np.linalg.norm(moved)) < 1e-6:
+            return None
+        yaw = float(self.io.base_xy_yaw()[2])
+        drive = np.array([np.cos(yaw), np.sin(yaw)])
+        along, across = float(moved @ drive), float(moved @ np.array([-drive[1], drive[0]]))
+        slip = [round(100 * along, 1), round(100 * across, 1)]
+        if np.linalg.norm(moved) >= self.SLIP_LOG_M:
+            self.ev("base_slip", step=label, along_cm=slip[0], across_cm=slip[1],
+                    turn_deg=round(float(np.degrees(reg.get("dyaw", 0.0))), 1))
+            self.log.warn(f"{label}: the shirt is {abs(slip[0]):.1f} cm {'behind' if along < 0 else 'ahead of'} "
+                          f"where the robot thought (base slip along its drive) and {abs(slip[1]):.1f} cm across; "
+                          "model lined up with the look")
+        return slip
+
     def verify(self, k, final=False):
         """Execution monitoring: look after every step and, after a completed fold, score it against
         the fold model. The look is taken from the next step's look pose (looks_for), so it is also
@@ -413,9 +450,20 @@ class StepMixin:
         self.obs_folds = len(self.folds_done)
         if not completes:
             return True
+        raw = G.iou(obs, G.raster(self._cloud(), *self.grid))
+        slip = None
+        if obs is not None and obs.any() and self.realigned_folds != len(self.folds_done):
+            # The base slips on plain drives over carpet: runs 20261208-124827..134645 all saw the
+            # untouched hem 6-9 cm along the drive axis (under 2 deg of turn) after the 0.4 m drive
+            # to the next look, though the sleeve had been laid where planned. Line the model up
+            # with this look first, so the next grasps, the stance and the score all use where the
+            # robot really is, and the score judges the fold, not the slip.
+            slip = self._verify_realign(obs, st["label"])
         score = G.iou(obs, G.raster(self._cloud(), *self.grid))
-        self.log.info(f"VERIFY {st['label']}: observed IoU vs ideal {score:.3f}")
-        self.ev("verify", step=st["label"], obs=self.n_obs, observed_iou=score, final=final)
+        self.log.info(f"VERIFY {st['label']}: observed IoU vs ideal {score:.3f}"
+                      + (f" ({raw:.3f} before lining up with the look)" if abs(score - raw) > 0.005 else ""))
+        self.ev("verify", step=st["label"], obs=self.n_obs, observed_iou=score, final=final,
+                observed_iou_unaligned=raw, slip_cm=slip)
         self.log_rows.append({"step": st["label"], "observed_iou_vs_ideal": round(score, 3),
                               "t": round(time.time() - self.t0, 1)})
         self._save()
