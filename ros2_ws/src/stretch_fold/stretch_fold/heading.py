@@ -1,5 +1,5 @@
 """Base heading and dead reckoning for stance moves: turns closed on the base gyro, position from
-the wheels' travel along the true heading."""
+odometry."""
 
 from __future__ import annotations
 
@@ -11,26 +11,16 @@ import numpy as np
 class HeadingMixin:
     """Turns and drives that know where the base really points (FoldTask)."""
 
-    def dr_reset(self):
-        """Dead reckoning for a stance move: position from the wheels' distance along the true
-        heading (gyro), not odometry's own pose. Odometry integrates its position along its own
-        heading, which drifts 10-17 degrees over the turns on carpet: run 20261207-165716's 1.4 m
-        leg down past the hem ended 28 cm off in odometry and the model came over 19 cm off."""
-        self._dr = np.asarray(self.io.base_xy_yaw()[:2], float).copy()
-
     def dr_pose(self):
-        """(x, y, yaw) of the base in the plan frame: dead-reckoned position, true heading."""
-        return np.r_[self._dr, self.true_heading()]
+        """(x, y, yaw) of the base in the plan frame for stance moves: odometry's position, the
+        gyro's heading (true_heading). The wheels measure distance well; it is their turning that
+        slips on carpet. Run 20261207-171307: the camera agreed with odometry's x to 2 cm, where the
+        wheels' travel integrated along the gyro heading was 41 cm off."""
+        return np.r_[self.io.base_xy_yaw()[:2], self.true_heading()]
 
     def dr_drive(self, d, hold=False):
-        """move_base_by(d) along the base's heading, adding the distance the wheels covered to the
-        dead-reckoned position along the true heading."""
-        io = self.io
-        a, th = io.base_xy_yaw(), self.true_heading()
-        io.move_base_by(d, hold=hold)
-        b = io.base_xy_yaw()
-        ds = float((np.asarray(b[:2]) - a[:2]) @ [math.cos(a[2]), math.sin(a[2])])
-        self._dr = self._dr + ds * np.array([math.cos(th), math.sin(th)])
+        """move_base_by(d) along the base's heading."""
+        self.io.move_base_by(d, hold=hold)
 
     def heading_reset(self):
         """Start tracking the base heading from here (the start of a move, or a re-anchor)."""

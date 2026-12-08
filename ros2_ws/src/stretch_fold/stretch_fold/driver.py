@@ -30,16 +30,21 @@ class DriverMixin:
     GYRO_STILL = 0.01  # rad/s: odometry turning slower than this counts as still (gyro bias update)
 
     def _on_imu(self, m):
-        """Integrate the base gyro's yaw rate. While odometry says the base is not turning, the
-        reading is bias: track it (slowly) and take it off, so a minute's move does not drift."""
+        """Integrate the base gyro's yaw rate over the real time between readings (trapezoid). While
+        odometry says the base is not turning, the reading is bias: track it (slowly) and take it
+        off, so a minute's move does not drift. A gap between readings (the executor busy, or
+        messages dropped) is integrated across, not skipped: dropping gaps over 0.2 s lost turning."""
         t = Time.from_msg(m.header.stamp).nanoseconds * 1e-9 or time.time()
         gz = float(m.angular_velocity.z)
         od = self._odom
         if od is not None and abs(od.twist.twist.angular.z) < self.GYRO_STILL and abs(gz - self._gyro_bias) < 0.05:
             self._gyro_bias += 0.02 * (gz - self._gyro_bias)
-        if self._imu_t is not None and 0.0 < t - self._imu_t < 0.2:
-            self._imu_yaw += (gz - self._gyro_bias) * (t - self._imu_t)
-        self._imu_t, self._imu_wall = t, time.time()
+        if self._imu_t is not None and t > self._imu_t:
+            prev = getattr(self, "_imu_gz", gz)
+            self._imu_yaw += (0.5 * (gz + prev) - self._gyro_bias) * (t - self._imu_t)
+        if self._imu_t is None or t > self._imu_t:
+            self._imu_t, self._imu_gz = t, gz
+        self._imu_wall = time.time()
 
     def imu_yaw(self):
         """Integrated base gyro yaw (rad, unbounded), or None: IMU off, silent for 0.5 s, or

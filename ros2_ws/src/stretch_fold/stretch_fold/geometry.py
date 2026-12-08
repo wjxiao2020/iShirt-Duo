@@ -310,40 +310,90 @@ def route_problems(cloud, start, route, end, half_width, turn_clear, clearance):
     return problems
 
 
+def _shift_scores(pts, ob, grid_x, grid_y, res, n):
+    """IoU of the points rastered at res and shifted by every whole number of cells in [-n, n] on x
+    and y, against ob (the observed mask at res): the same score as iou(raster(pts + shift), ob),
+    for all shifts at once. Returns (shift offsets in cells (k, 2) as (dx, dy), scores (k,))."""
+    ny, nx = ob.shape
+    c = np.round((pts[:, 0] - grid_x[0]) / res).astype(int) + n
+    r = np.round((pts[:, 1] - grid_y[0]) / res).astype(int) + n
+    keep = (r >= 0) & (r < ny + 2 * n) & (c >= 0) & (c < nx + 2 * n)
+    cells = np.zeros((ny + 2 * n, nx + 2 * n), bool)  # padded: a shift may bring a point onto the grid
+    cells[r[keep], c[keep]] = True
+    r, c = np.nonzero(cells)
+    r, c = r - n, c - n
+    k = np.arange(-n, n + 1)
+    dx, dy = (a.ravel() for a in np.meshgrid(k, k))
+    R, C = r[:, None] + dy[None, :], c[:, None] + dx[None, :]
+    ok = (R >= 0) & (R < ny) & (C >= 0) & (C < nx)
+    inter = np.count_nonzero(ob[np.where(ok, R, 0), np.where(ok, C, 0)] & ok, axis=0)
+    union = ok.sum(0) + np.count_nonzero(ob) - inter
+    return np.c_[dx, dy], np.where(union > 0, inter / np.maximum(union, 1), 0.0)
+
+
+def _rot(pts, c0, dyaw):
+    cs, sn = np.cos(dyaw), np.sin(dyaw)
+    return (pts - c0) @ np.array([[cs, sn], [-sn, cs]]) + c0
+
+
 def register(pred, obs, grid_x, grid_y, res, max_shift=0.10, max_rot_deg=8.0):
     """Rigid 2D correction (x, y, yaw about the predicted centroid) that best overlays the
     predicted cloth points on the observed mask (IoU). Returns dict c0 (rotation centre), dx, dy,
-    dyaw, iou_before, iou_after; apply it with apply_rigid."""
+    dyaw, iou_before, iou_after and at_edge (the best is on the search window's edge: the true
+    correction may lie past it); apply it with apply_rigid.
+
+    Coarse to fine: every turn (2 deg) and shift (2 cm) in the window on a 2 cm grid, then around
+    the best at 1 cm / 0.5 deg, then the shift (and the turn +-0.5 deg) at full resolution. Each shift sweep scores all
+    shifts at once (_shift_scores). The exhaustive 1 cm / 1 deg search took 4-7 s of CPU a call."""
     full = np.asarray(pred, float)
     c0 = full.mean(0)
-    pred = full[:: len(full) // 6000 + 1] if len(full) > 6000 else full  # coarse search only
+    sub = full[:: len(full) // 6000 + 1] if len(full) > 6000 else full
+    masks = {}
 
-    def score(pts, r, ob):
-        return iou(raster(pts, grid_x, grid_y, r), ob)
+    def ob_at(rc):
+        if rc not in masks:
+            masks[rc] = obs if rc == res else raster(mask_points(obs, grid_x, grid_y, res), grid_x, grid_y, rc)
+        return masks[rc]
 
-    f = max(1, int(round(0.01 / res)))
-    rc = res * f
-    ob_c = raster(mask_points(obs, grid_x, grid_y, res), grid_x, grid_y, rc)
+    def best_shift(pts, base, rc, half):
+        """Best (dx, dy, score) of pts + base + whole-cell shifts within +-half (m) at cell size rc."""
+        n = max(1, int(np.ceil(half / rc - 1e-9)))
+        offs, sc = _shift_scores(pts + base, ob_at(rc), grid_x, grid_y, rc, n)
+        i = int(np.argmax(sc))
+        return base[0] + offs[i, 0] * rc, base[1] + offs[i, 1] * rc, float(sc[i])
+
+    # 1. Coarse: the whole window.
+    rc1 = max(res, 0.02)
     best = (0.0, 0.0, 0.0, -1.0)
-    for dyaw in np.radians(np.arange(-max_rot_deg, max_rot_deg + 0.1, 1.0)):
-        cs, sn = np.cos(dyaw), np.sin(dyaw)
-        rot = (pred - c0) @ np.array([[cs, sn], [-sn, cs]]) + c0
-        for dx in np.arange(-max_shift, max_shift + 1e-9, 0.01):
-            for dy in np.arange(-max_shift, max_shift + 1e-9, 0.01):
-                s = score(rot + [dx, dy], rc, ob_c)
-                if s > best[3]:
-                    best = (dx, dy, dyaw, s)
-    dx0, dy0, dyaw, _ = best
-    cs, sn = np.cos(dyaw), np.sin(dyaw)
-    rot = (full - c0) @ np.array([[cs, sn], [-sn, cs]]) + c0
-    fine = (dx0, dy0, -1.0)
-    for dx in np.arange(dx0 - 0.01, dx0 + 0.0101, res):
-        for dy in np.arange(dy0 - 0.01, dy0 + 0.0101, res):
-            s = score(rot + [dx, dy], res, obs)
-            if s > fine[2]:
-                fine = (dx, dy, s)
-    return {"c0": c0, "dx": float(fine[0]), "dy": float(fine[1]), "dyaw": float(dyaw),
-            "iou_before": score(full, res, obs), "iou_after": float(fine[2])}
+    for deg in np.arange(-max_rot_deg, max_rot_deg + 1e-9, 2.0):
+        dx, dy, sc = best_shift(_rot(sub, c0, np.radians(deg)), np.zeros(2), rc1, max_shift)
+        if sc > best[3]:
+            best = (dx, dy, float(deg), sc)
+    # 2. Around it at 1 cm / 0.5 deg (the turn stays inside the window).
+    rc2 = max(res, 0.01)
+    dx0, dy0, deg0, _ = best
+    best = (dx0, dy0, deg0, -1.0)
+    for deg in np.arange(deg0 - 2.0, deg0 + 2.0 + 1e-9, 0.5):
+        if abs(deg) > max_rot_deg + 1e-9:
+            continue
+        dx, dy, sc = best_shift(_rot(sub, c0, np.radians(deg)), np.array([dx0, dy0]), rc2, rc1 + rc2)
+        if sc > best[3]:
+            best = (dx, dy, float(deg), sc)
+    # 3. The shift at full resolution, all points, at that turn and the ones either side of it.
+    dx0, dy0, deg0, _ = best
+    best = (dx0, dy0, deg0, -1.0)
+    for deg in (deg0, deg0 - 0.5, deg0 + 0.5):
+        if abs(deg) > max_rot_deg + 1e-9:
+            continue
+        dx, dy, sc = best_shift(_rot(full, c0, np.radians(deg)), np.array([dx0, dy0]), res, rc2)
+        if sc > best[3]:
+            best = (dx, dy, float(deg), sc)
+    dx, dy, deg, sc = best
+    dyaw = float(np.radians(deg))
+    edge = max(abs(dx), abs(dy)) > max_shift - 0.5 * rc1 or abs(deg) > max_rot_deg - 0.5
+    return {"c0": c0, "dx": float(dx), "dy": float(dy), "dyaw": dyaw,
+            "iou_before": iou(raster(full, grid_x, grid_y, res), obs), "iou_after": sc, "at_edge": bool(edge),
+            "max_shift": max_shift, "max_rot_deg": max_rot_deg}
 
 
 def apply_rigid(xy, c0, dx, dy, dyaw):

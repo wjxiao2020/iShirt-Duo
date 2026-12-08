@@ -497,18 +497,38 @@ def test_a_shirt_past_reach_with_cloth_in_the_way_stops():
     assert not [c for c in io.calls if c[0] in ("to_x", "rotate", "by")]
 
 
-def test_reposition_hands_the_model_over_at_the_real_position_when_odometry_drifts():
-    # Run 20261207-165716: the gyro turns were right, but odometry integrated its position along its
-    # own heading (11-17 degrees off after the turns) and put the base 28 cm off after a 1.4 m leg.
+def test_stance_moves_take_position_from_odometry_and_heading_from_the_gyro():
+    # Run 20261207-171307: the camera agreed with odometry's x to 2 cm, where the wheels' travel
+    # integrated along the gyro heading was 41 cm off. The gyro only turns the heading.
     t, io = _task(slip=0.08, gyro=1.0)
-    t.far_stance = "bottom"
-    t.bottom_route = "auto"
-    t._hem_check = lambda sp, goal, yaw: None
-    t.side = t.away_stance(t._cloud())
-    assert t.reposition() is True
-    rp = t.side["reanchor_pose"]
-    assert rp[:2] == pytest.approx([io.x, io.y], abs=0.01)  # the real position, not odometry's
-    assert np.hypot(io.ox - io.x, io.oy - io.y) > 0.05  # odometry really did drift here
+    t.heading_reset()
+    t.turn_to(np.pi / 2)
+    t.dr_drive(0.5)
+    b = t.dr_pose()
+    assert b[:2] == pytest.approx(io.base_xy_yaw()[:2])
+    assert b[2] == pytest.approx(io.yaw, abs=0.01)  # the real heading ...
+    assert abs(io.oyaw - io.yaw) > 0.05  # ... which odometry's is not
+
+
+def test_registration_finds_a_model_30_cm_and_15_deg_off():
+    pts, _ = shirt_pts()
+    obs = G.raster(G.apply_rigid(pts, pts.mean(0), 0.30, -0.05, np.radians(15)), GX, GY, RES)
+    reg = G.register(pts, obs, GX, GY, RES, max_shift=0.35, max_rot_deg=20)
+    assert (reg["dx"], reg["dy"]) == pytest.approx((0.30, -0.05), abs=0.006)
+    assert np.degrees(reg["dyaw"]) == pytest.approx(15, abs=0.6) and not reg["at_edge"]
+    narrow = G.register(pts, obs, GX, GY, RES)  # the +-10 cm / +-8 deg pre-grasp window
+    assert narrow["at_edge"]
+
+
+def test_realign_on_the_search_edge_searches_wider_instead_of_giving_up():
+    t, io = _task()
+    t.folds_done = []
+    world = G.apply_rigid(t.flat_pts, t.flat_pts.mean(0), 0.30, -0.05, np.radians(15))
+    seen = []
+    t.ev = lambda kind, **d: seen.append(kind)
+    reg = t.realign(G.raster(world, GX, GY, RES), "pre-grasp")  # default: +-10 cm, +-8 deg
+    assert "realign_wide" in seen and not reg["at_edge"]
+    assert G.iou(G.raster(t._cloud(), GX, GY, RES), G.raster(world, GX, GY, RES)) > 0.9
 
 
 def _camera(io, world):

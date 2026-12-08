@@ -42,14 +42,30 @@ class RegistrationMixin:
             return d
         return None
 
-    def realign(self, obs, why, max_rot_deg=8.0):
+    WIDE_SHIFT = 0.35  # m: the search window a registration on its window's edge is re-run with ...
+
+    WIDE_ROT_DEG = 20.0  # ... and its turn (also every registration after a base move, _relocate)
+
+    def realign(self, obs, why, max_rot_deg=8.0, max_shift=0.10):
         """Line the fold model (cloth, fold lines, grasp points) up with the cloth in obs: the rigid
         shift/turn that best overlays them (G.register). Corrects base slip and a shirt tugged by
-        the last fold. Applied only when it clearly helps and is not at the search limit. Returns
-        the registration (JSON-ready) for plan.json."""
-        reg = G.register(self._cloud(), obs, *self.grid, max_rot_deg=max_rot_deg)
+        the last fold. A best match on the search window's edge is searched again in the wide window
+        (WIDE_SHIFT, WIDE_ROT_DEG) rather than thrown away: the model can be 10-43 cm off after a stance
+        move (run 20261207-171307). Applied only when it clearly helps and is not on the edge of the
+        window searched. Returns the registration (JSON-ready) for plan.json."""
+        cloud = self._cloud()
+        reg = G.register(cloud, obs, *self.grid, max_shift=max_shift, max_rot_deg=max_rot_deg)
+        if reg["at_edge"] and (max_shift < self.WIDE_SHIFT or max_rot_deg < self.WIDE_ROT_DEG):
+            wide = G.register(cloud, obs, *self.grid, max_shift=max(max_shift, self.WIDE_SHIFT),
+                              max_rot_deg=max(max_rot_deg, self.WIDE_ROT_DEG))
+            self.log.info(f"{why}: registration on the edge of its +-{100 * max_shift:.0f} cm / +-{max_rot_deg:.0f} deg "
+                          f"window; searched wider: {100 * math.hypot(wide['dx'], wide['dy']):.1f} cm, "
+                          f"{math.degrees(wide['dyaw']):+.1f} deg, IoU {wide['iou_after']:.2f}")
+            self.ev("realign_wide", why=why, dx=wide["dx"], dy=wide["dy"], dyaw=wide["dyaw"],
+                    iou_after=wide["iou_after"], at_edge=wide["at_edge"])
+            reg = wide
         shift = math.hypot(reg["dx"], reg["dy"])
-        at_limit = shift > 0.095 or abs(math.degrees(reg["dyaw"])) > max_rot_deg - 0.5
+        at_limit = reg["at_edge"]
         apply = not at_limit and reg["iou_after"] > reg["iou_before"] + 0.02 and reg["iou_after"] > 0.4
         self.ev("realign", why=why, **{k: v for k, v in reg.items() if k != "c0"}, shift=shift, applied=apply)
         self.log.info(f"{why}: model vs camera IoU {reg['iou_before']:.2f} -> {reg['iou_after']:.2f} after "

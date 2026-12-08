@@ -322,7 +322,6 @@ class StanceMixin:
         sp.setdefault("reanchors", []).append([float(v) for v in b])
         io.reanchor()
         self.heading_reset()
-        self.dr_reset()
         self.transform_model(lambda xy: G.to_frame(xy, b))
         # The plan frame moved here: the last leg goes with it even if the look below finds nothing.
         keep = G.to_frame(np.atleast_2d(np.asarray(goal, float)[:2]), b)[0], yaw - b[2]
@@ -349,14 +348,13 @@ class StanceMixin:
         if abs(d) > 0.005:
             self.dr_drive(d)
         along = 0.5 * (float(cloud[:, 1].min()) + float(cloud[:, 1].max()))  # level with the shirt's middle
-        return np.array([self._dr[0], along]), yaw - b[2]
+        return np.array([self.dr_pose()[0], along]), yaw - b[2]
 
     def _move_to_stance(self, sp):
         """Drive sp's route (turn points, then the stance pose), re-anchor there, look and line the
         fold model up with the cloth. Turns close on the base gyro (true_heading)."""
         io = self.io
         self.heading_reset()
-        self.dr_reset()
         route = sp.get("route", [sp["turn"]])
         headings = sp.get("headings", [sp["pose"][2]])
         self.log.info(f"reposition ({sp.get('kind', 'side')}): to ({sp['pose'][0]:+.2f}, {sp['pose'][1]:+.2f}) heading "
@@ -424,7 +422,6 @@ class StanceMixin:
         sp["reanchor_pose"] = [float(v) for v in b]  # previous plan frame -> new: G.to_frame(p, reanchor_pose)
         io.reanchor()
         self.heading_reset()
-        self.dr_reset()
         self.transform_model(lambda xy: G.to_frame(xy, b))
         to = lambda xy: G.to_frame(np.atleast_2d(np.asarray(xy, float)), b)[0]
         rest = [(to(g), h - b[2]) for g, h in rest]
@@ -439,7 +436,7 @@ class StanceMixin:
             # A long drive and turns on carpet slip more than the wheels see: centre the model on the
             # cloth first, then register with a wider turn search.
             sp["centred"] = self.centre_on(obs, f"reposition ({why})")
-        sp["registration"] = self.realign(obs, f"reposition ({why})", max_rot_deg=15.0 if wide else 8.0)
+        sp["registration"] = self.realign(obs, f"reposition ({why})", max_rot_deg=self.WIDE_ROT_DEG)
         f, dyaw = self._rigid_fit(ref, np.array(list(self.landmarks.values()), float))
         rest = [(f(g)[0], h + dyaw) for g, h in rest]
         sp["pose_now"] = [*f(sp["pose_now"][:2])[0], float(sp["pose_now"][2] + dyaw)]
