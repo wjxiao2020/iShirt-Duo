@@ -13,16 +13,13 @@ Triangle fold of a shirt on the floor with the real Stretch. Top to bottom; note
       base's side** (`base_cloth_clearance`, a hard limit: the robot stops before moving and says how far to move it),
       hem as close as that allows. Too far out is fine: the robot drives toward it, just enough.
 
-## 2. Code (branch `robot-clean`, in its own worktree)
-Never switch branches in the live `~/Desktop/iShirt-Duo` checkout: `robot-clean` lives in the worktree
-`~/Desktop/iShirt-Duo-clean`, with its own build. Use a fresh terminal (not one that sourced another workspace).
+## 2. Code (branch `main`)
+Use a fresh terminal (not one that sourced another workspace).
 ```bash
-git -C ~/Desktop/iShirt-Duo fetch origin
-git -C ~/Desktop/iShirt-Duo worktree add ~/Desktop/iShirt-Duo-clean robot-clean   # first time only
-cd ~/Desktop/iShirt-Duo-clean && git pull && git log -1 --oneline
+cd ~/Desktop/iShirt-Duo && git fetch origin && git checkout main && git pull && git log -1 --oneline
 cd ros2_ws && rosdep install --from-paths src --ignore-src -y --skip-keys "stretch_description"
 colcon build --symlink-install && source install/setup.bash
-ros2 pkg prefix stretch_fold          # must print .../iShirt-Duo-clean/ros2_ws/install/stretch_fold
+ros2 pkg prefix stretch_fold          # must print .../iShirt-Duo/ros2_ws/install/stretch_fold
 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest src/stretch_fold/test -q -p no:cacheprovider   # all pass, ~15 s
 ```
 
@@ -32,7 +29,7 @@ stretch_system_check.py    # no red in Actuators or Battery; red/yellow battery 
 stretch_robot_home.py      # "robot in use": stretch_free_robot_process.py, then home again
 ```
 
-## 4. Driver and camera (separate terminals that stay open; `source ~/Desktop/iShirt-Duo-clean/ros2_ws/install/setup.bash` in each)
+## 4. Driver and camera (separate terminals that stay open; `source ~/Desktop/iShirt-Duo/ros2_ws/install/setup.bash` in each)
 ```bash
 ros2 launch stretch_core stretch_driver.launch.py mode:=position broadcast_odom_tf:=True   # terminal 1
 ros2 launch stretch_core d435i_high_resolution.launch.py                                   # terminal 2
@@ -95,7 +92,7 @@ What the current code would plan on a recorded run: `ros2 run stretch_fold repla
 | "the drive around the shirt would pass the folded shirt closer than 8 cm" | Move the shirt ~3 cm away from the robot, or clear the floor past its ends. |
 | `Reposition`: "no stance ... keeps the base 8 cm off the cloth" | Clear the floor around the shirt (or lay it nearer the robot); the message lists what blocked each try. |
 | "wrist roll check failed" at start-up | The fold runs with the jaws unrolled. Note it; check the wrist roll joint (`stretch_system_check.py`). |
-| A wrist roll looks wrong or unsafe | Run-stop, then rerun with `jaw_roll:=false` (roll 0, the jaws close along the base heading as on `main`). |
+| A wrist roll looks wrong or unsafe | Run-stop, then rerun with `jaw_roll:=false` (roll 0, the jaws close along the base heading). |
 | Pinches carpet or misses the cloth | `grasp_dz` in 3 mm steps (lower = bite deeper). |
 | First sleeve grasped too far in / too near its cuff edge | `first_grasp_out` (default `0.01` m toward the cuff, step 1 only): raise / lower it in 5 mm steps. |
 | Flaps bunch / drag | `lay_height_ratio:=0.2` / `0.5`. |

@@ -1,6 +1,6 @@
-# robot-clean: remaining work
+# Last round of fixes (F1-F6): status
 
-F1-F6, the cleanups, the docs and offline verification 1-4 are done (`331c3cb`..`9bed3ac`, one commit each,
+This work was done on the `robot-clean` branch, which is now merged into `main`. F1-F6, the cleanups, the docs and offline verification 1-4 are done (`331c3cb`..`9bed3ac`, one commit each,
 each with its unit tests). What is left needs the robot.
 
 Tests (182, ~12 s):
@@ -31,8 +31,7 @@ ros-humble-py-trees-ros ros-humble-cv-bridge ros-humble-tf2-ros ros-humble-contr
 
 ## Robot session (verification 5)
 
-Only with the humans present, hand on the run-stop. Never switch branches in the live `~/Desktop/iShirt-Duo` checkout:
-use the `~/Desktop/iShirt-Duo-clean` worktree and its own overlay. Targets: ≤ 300 s, 1 look per step, the edge between
+Only with the humans present, hand on the run-stop. Build `main` as in RUNBOOK section 2. Targets: ≤ 300 s, 1 look per step, the edge between
 the finger pads in the gripper-camera images on all six steps, no CheckReach or Reposition aborts. Confirm each
 `[push_runs]` line says pushed, and check `ls-tree origin/robot-runs runs/` at the end (CLAUDE.md). Afterwards run
 `run_stats` on the new runs against the baseline.

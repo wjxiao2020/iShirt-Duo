@@ -78,3 +78,10 @@ ros2 run stretch_fold label_run <run_dir> --success yes --notes "..."
 ros2 run stretch_fold push_runs <run_dir>   # re-push after labelling
 ros2 run stretch_fold replay <run_dir>      # re-run perception on the saved images, grasp and motion stats
 ```
+
+## Other branches
+
+| Branch | What it holds |
+|---|---|
+| `robot-runs` | Every recorded robot run (see Runs above) |
+| `archive/fold-experiments-and-sim` | Earlier work the final fold doesn't use: the other fold styles (rectangle, classic, towel in quarters, the table setup), the MuJoCo simulation (`sim/`, `fold_sim.launch.py`), research notes and videos |

@@ -126,7 +126,7 @@ def replay_motion(events):
             "slowest_command_s": max((e.get("dt", 0.0) for e in cmds), default=None)}
 
 
-DOWN_OFF = [0.0, -0.115, -0.142]  # stretch-se3-3134's gantry offset pointing down (not logged before robot-clean)
+DOWN_OFF = [0.0, -0.115, -0.142]  # stretch-se3-3134's gantry offset pointing down (older runs don't log it)
 
 FOOTPRINT = {"x_min": -0.29, "x_max": 0.06, "half_width": 0.1815, "turn_radius": 0.34}  # its URDF base_link
 
