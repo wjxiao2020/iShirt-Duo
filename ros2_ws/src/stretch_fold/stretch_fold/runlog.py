@@ -63,8 +63,7 @@ class RunLog:
     """Thread-safe writer for one run directory (the fold node calls it from worker threads)."""
 
     def __init__(self, out_dir):
-        """Starts a fresh record in out_dir. Robot runs always get a new directory
-        (recording.new_run_dir); sim runs reuse sim/out/ros/<tag>, so old records are replaced."""
+        """Starts a fresh record in out_dir (a new directory per run: recording.new_run_dir)."""
         self.dir = pathlib.Path(out_dir)
         cap = self.dir / "captures"
         cap.mkdir(parents=True, exist_ok=True)
@@ -146,15 +145,19 @@ def read_events(run_dir) -> list[dict]:
 
 
 def read_captures(run_dir) -> list[dict]:
-    """[{name, rgb, K, R, t, obs, look, purpose, ...}] in capture order."""
+    """[{name, rgb, K, R, t, obs, look, purpose, depth_m (if saved), ...}] in capture order."""
     import cv2
 
     out = []
     for js in sorted((pathlib.Path(run_dir) / "captures").glob("cap*.json")):
         meta = json.loads(js.read_text())
         bgr = cv2.imread(str(js.with_suffix(".png")))
-        out.append({"name": js.stem, "rgb": cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB),
-                    **{k: np.asarray(v, float) if k in ("K", "R", "t") else v for k, v in meta.items()}})
+        rec = {"name": js.stem, "rgb": cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB),
+               **{k: np.asarray(v, float) if k in ("K", "R", "t") else v for k, v in meta.items()}}
+        if meta.get("depth"):  # uint16 mm, 0 = no reading -> metres, nan
+            mm = cv2.imread(str(js.parent / meta["depth"]), cv2.IMREAD_UNCHANGED)
+            rec["depth_m"] = None if mm is None else np.where(mm > 0, mm * 0.001, np.nan)
+        out.append(rec)
     return out
 
 

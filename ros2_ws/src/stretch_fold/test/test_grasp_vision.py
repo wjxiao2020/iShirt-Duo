@@ -101,3 +101,33 @@ def test_flat_cloth_layer_and_a_lift_a_few_mm_off_do_not_count():
 
 def test_no_surface_in_the_reference_gives_no_verdict():
     assert _hidden(_lifted(seed=2), ref=np.full((H, W), np.nan)) is None
+
+
+def _frame(cam_z, fingers, cloth=False, seed=0):
+    """Gripper-camera depth with the fingers closed (a disk under the camera) or open (two blobs
+    either side), 8 cm from the camera; cloth: a pinch bunched 1.2-4 cm around them, 12 cm out."""
+    v, u = np.mgrid[0:H, 0:W].astype(float)
+    rx, ry = (u - K[0, 2]) / F, (v - K[1, 2]) / F
+    depth = np.full((H, W), cam_z)
+    if cloth:
+        r = np.hypot(rx * 0.12, ry * 0.12)
+        depth[(r >= 0.012) & (r < 0.04)] = 0.12
+    d = 0.08
+    m = np.hypot(rx * d, ry * d) < 0.012 if fingers == "closed" else \
+        (np.abs(np.abs(rx * d) - 0.03) < 0.008) & (np.abs(ry * d) < 0.008)
+    depth[m] = d
+    return depth + np.random.default_rng(seed).normal(0, 0.001, depth.shape)
+
+
+def test_open_reference_at_hover_needs_the_closed_finger_pixels_left_out():
+    # F6: the reference is taken at hover (4 cm lower), open, with no extra close/open. The closed
+    # fingers then cover pixels that saw the surface in it; CalibrateGripper's finger mask
+    # (closed vs open, in the air) leaves them out.
+    ref, t0, g0 = _frame(CAM_Z - 0.04, "open"), np.array([0, 0, CAM_Z - 0.04]), np.array([0.0, 0.0, 0.06])
+    near = lambda d: ~np.isfinite(d) | (d < 0.10)
+    fingers = near(_frame(1.0, "closed")) & ~near(_frame(1.0, "open"))
+    empty = _frame(CAM_Z, "closed", seed=2)
+    assert GV.hidden_area(ref, empty, K, R, t0, g0)["area_cm2"] > 5.0  # the fingers alone would read as cloth
+    assert GV.hidden_area(ref, empty, K, R, t0, g0, exclude=fingers)["area_cm2"] < 1.0
+    held = _frame(CAM_Z, "closed", cloth=True, seed=2)
+    assert GV.hidden_area(ref, held, K, R, t0, g0, exclude=fingers)["area_cm2"] > 20

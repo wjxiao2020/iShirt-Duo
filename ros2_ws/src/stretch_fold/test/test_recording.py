@@ -1,64 +1,76 @@
-"""Run recording, offline replay and sim seeding from a recorded run.
+"""Run recording and offline replay.
 
-The replay test renders a synthetic overhead camera image of the sim shirt, records it the way
-the fold node does, and checks that replay recovers the recorded landmarks and grasp margins.
+The replay test renders a synthetic overhead camera image (and depth) of a flat shirt on the floor,
+records it the way the fold node does, and checks that replay recovers the recorded landmarks and
+grasp margins.
 """
 
 import json
 import sys
 
+import cv2
 import numpy as np
 import pytest
 
+from stretch_fold import perception as P
 from stretch_fold import runlog as RL
-from stretch_fold import use_fold_lib
 
-use_fold_lib()
-from fold import perception as P  # noqa: E402
-from fold.cloth import tshirt  # noqa: E402
-from fold.fixer import oracle_bev  # noqa: E402
-from fold.runs import shirt_pose_from_landmarks  # noqa: E402
-
-TABLE_Z = 0.74
-SHIRT_POSE = {"center": (0.03, -0.38), "yaw": 0.12, "scale": 0.97}
+FLOOR_Z = 0.0
+SHIRT_POSE = {"center": (0.03, -0.42), "yaw": 0.12, "scale": 0.97}
+NAMES = ("hem_left", "hem_right", "armpit_right", "sleeve_right_low", "sleeve_right_high", "shoulder_right",
+         "collar_right", "collar_center", "collar_left", "shoulder_left", "sleeve_left_high", "sleeve_left_low",
+         "armpit_left")
 
 
-def _true_landmarks(shirt):
-    return {k: shirt.verts[i, :2] for k, i in shirt.landmarks.items()}
+def _shirt_polygon(center, yaw, scale):
+    """P.SHIRT_OUTLINE laid on the floor, collar toward the robot (+y), turned by yaw. Landmark names
+    follow the detector: left/right as for a shirt laid hem toward the robot, turned 180 degrees."""
+    o = P.SHIRT_OUTLINE * scale * [1.0, -1.0]  # canonical: hem toward the robot (+y)
+    o = o - [0.0, 0.5 * (o[:, 1].min() + o[:, 1].max())]
+    c, s_ = np.cos(yaw + np.pi), np.sin(yaw + np.pi)
+    return o @ np.array([[c, -s_], [s_, c]]).T + np.asarray(center)
 
 
-def _overhead_image(shirt, height=1.0, w=640, h=480, f=300.0):
-    """Red shirt on a white table seen by a camera looking straight down (pinhole, no noise)."""
-    bev = oracle_bev(shirt.verts[:, :2], shirt.tris,
-                     (len(np.arange(*P.GRID_Y, P.GRID_RES)), len(np.arange(*P.GRID_X, P.GRID_RES))))
+def _true_landmarks(poly):
+    L = dict(zip(NAMES, poly))
+    for side in ("left", "right"):
+        L[f"sleeve_{side}_end"] = 0.5 * (L[f"sleeve_{side}_high"] + L[f"sleeve_{side}_low"])
+    return L
+
+
+def _overhead_image(poly, height=1.0, w=640, h=480, f=300.0):
+    """Red shirt on a white floor seen by a camera looking straight down (pinhole, no noise), and
+    the aligned depth (metres)."""
+    bev = np.zeros((len(np.arange(*P.GRID_Y, P.GRID_RES)), len(np.arange(*P.GRID_X, P.GRID_RES))), np.uint8)
+    px = np.round((poly - [P.GRID_X[0], P.GRID_Y[0]]) / P.GRID_RES).astype(np.int32)
+    cv2.fillPoly(bev, [px], 1)
     K = np.array([[f, 0, w / 2], [0, f, h / 2], [0, 0, 1.0]])
     R = np.diag([1.0, -1.0, -1.0])  # optical frame: z down, x along world x, y along world -y
-    t = np.array([0.0, -0.42, TABLE_Z + height])
+    t = np.array([0.0, -0.42, FLOOR_Z + height])
     u, v = np.meshgrid(np.arange(w) + 0.5, np.arange(h) + 0.5)
     rays = np.stack([u, v, np.ones_like(u)], -1) @ np.linalg.inv(K).T @ R.T
-    xy = t[:2] + rays[..., :2] * ((TABLE_Z - t[2]) / rays[..., 2])[..., None]
+    xy = t[:2] + rays[..., :2] * ((FLOOR_Z - t[2]) / rays[..., 2])[..., None]
     col = np.floor((xy[..., 0] - P.GRID_X[0]) / P.GRID_RES).astype(int)
     row = np.floor((xy[..., 1] - P.GRID_Y[0]) / P.GRID_RES).astype(int)
     ok = (row >= 0) & (row < bev.shape[0]) & (col >= 0) & (col < bev.shape[1])
     on = np.zeros((h, w), bool)
-    on[ok] = bev[row[ok], col[ok]]
+    on[ok] = bev[row[ok], col[ok]].astype(bool)
     img = np.full((h, w, 3), 235, np.uint8)
     img[on] = (205, 55, 45)
-    return img, K, R, t
+    depth = np.full((h, w), height)
+    depth[:40], depth[-40:], depth[:, :40], depth[:, -40:] = np.nan, np.nan, np.nan, np.nan  # floor ends in view
+    return img, depth, K, R, t
 
 
 @pytest.fixture
 def recorded_run(tmp_path):
     """A one-observation run recorded with RunLog, plus the true landmarks of its shirt."""
-    shirt = tshirt("shirt", **SHIRT_POSE)
-    img, K, R, t = _overhead_image(shirt)
+    poly = _shirt_polygon(**SHIRT_POSE)
+    img, depth, K, R, t = _overhead_image(poly)
     rl = RL.RunLog(tmp_path / "run")
-    rl.start(params={"traj": "flat"}, meta={"shirt": "synthetic"})
-    rl.capture(img, K, R, t, obs=1, look=0, purpose="perceive", table_z=TABLE_Z)
-    truth = _true_landmarks(shirt)
-    recorded = {k: v for k, v in truth.items()}
-    recorded["sleeve_left_end"] = 0.5 * (truth["sleeve_left_high"] + truth["sleeve_left_low"])
-    recorded["sleeve_right_end"] = 0.5 * (truth["sleeve_right_high"] + truth["sleeve_right_low"])
+    rl.start(params={"grasp_check": "none"}, meta={"shirt": "synthetic"})
+    rl.capture(img, K, R, t, depth=depth, obs=1, look=0, purpose="perceive", table_z=FLOOR_Z)
+    recorded = _true_landmarks(poly)
     rl.event("perceive", obs=1, landmarks=recorded, mask_cells=0)
     rl.event("gripper_calibration", empty=-0.243, margin=0.05)
     rl.event("grasp_check", step="1/7 Left sleeve in", finger=-0.063, empty=-0.243, margin=0.05, held=True)
@@ -73,7 +85,7 @@ def recorded_run(tmp_path):
 def test_run_record_has_params_outcome_and_events(recorded_run):
     run, _ = recorded_run
     doc = json.loads((run / "run.json").read_text())
-    assert doc["params"] == {"traj": "flat"} and doc["meta"] == {"shirt": "synthetic"}
+    assert doc["params"] == {"grasp_check": "none"} and doc["meta"] == {"shirt": "synthetic"}
     assert doc["outcome"]["status"] == "SUCCESS" and doc["label"]["success"] is None
     kinds = [e["kind"] for e in RL.read_events(run)]
     assert kinds[0] == "run_start" and kinds[-1] == "run_end" and "capture" in kinds
@@ -84,7 +96,9 @@ def test_capture_round_trips_image_and_camera_pose(recorded_run):
     (cap,) = RL.read_captures(run)
     assert cap["rgb"].shape == (480, 640, 3) and cap["obs"] == 1 and cap["purpose"] == "perceive"
     np.testing.assert_allclose(cap["R"], np.diag([1.0, -1.0, -1.0]))
-    np.testing.assert_allclose(cap["t"], [0.0, -0.42, TABLE_Z + 1.0])
+    np.testing.assert_allclose(cap["t"], [0.0, -0.42, FLOOR_Z + 1.0])
+    assert cap["depth_m"].shape == (480, 640) and np.nanmax(np.abs(cap["depth_m"] - 1.0)) < 1e-3
+    assert np.isnan(cap["depth_m"][0, 0])
 
 
 def test_replay_recovers_recorded_landmarks_from_saved_images(recorded_run):
@@ -113,11 +127,3 @@ def test_label_run_stores_the_human_judgement(recorded_run, monkeypatch):
     RL.label_main()
     label = json.loads((run / "run.json").read_text())["label"]
     assert label["success"] is False and label["notes"] == "hem missed"
-
-
-def test_shirt_pose_fit_recovers_the_placement_of_a_known_shirt():
-    pose = shirt_pose_from_landmarks(_true_landmarks(tshirt("shirt", **SHIRT_POSE)))
-    assert pose["center"] == pytest.approx(SHIRT_POSE["center"], abs=1e-6)
-    assert pose["yaw"] == pytest.approx(SHIRT_POSE["yaw"], abs=1e-6)
-    assert pose["scale"] == pytest.approx(SHIRT_POSE["scale"], abs=1e-6)
-    assert pose["rms_cm"] < 1e-3

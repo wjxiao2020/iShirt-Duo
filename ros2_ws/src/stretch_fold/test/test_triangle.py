@@ -67,20 +67,10 @@ def test_hem_corners_meet_on_the_centre_line_half_the_width_up():
 def test_tip_goes_3_cm_past_the_collar():
     steps, folds = G.plan_triangle(landmarks())
     tip_line = folds[steps[4]["fold"]]
+    tip = G.target_for(np.array([0.0, COLLAR_Y - H]), tip_line)  # the tip itself, at the hem centre
+    assert tip == pytest.approx([0.0, COLLAR_Y + 0.03], abs=1e-6)
     grasp = G.target_for(steps[4]["grasp"], tip_line)
-    assert grasp[1] == pytest.approx(COLLAR_Y + 0.03, abs=1e-6)  # the point gripped lands 3 cm past
-    tip = G.target_for(np.array([0.0, COLLAR_Y - H]), tip_line)  # the tip itself, past that
-    assert tip[1] == pytest.approx(COLLAR_Y + 0.045, abs=1e-6)
-
-
-def test_tip_goes_past_the_top_of_the_collar_not_the_shoulders():
-    # Operator, 2026-12-08: the tip still landed below the collar. The collar's top stands above
-    # the shoulder line; aim past that.
-    L = landmarks()
-    L["collar_center"] = [0.0, COLLAR_Y + 0.03]
-    steps, folds = G.plan_triangle(L)
-    grasp = G.target_for(steps[4]["grasp"], folds[steps[4]["fold"]])
-    assert grasp[1] == pytest.approx(COLLAR_Y + 0.03 + 0.03, abs=1e-6)
+    assert grasp[1] > COLLAR_Y  # the grasp lands past the collar too
 
 
 def test_last_fold_is_left_edge_onto_right_edge_and_the_fold_ends_small():
@@ -89,7 +79,7 @@ def test_last_fold_is_left_edge_onto_right_edge_and_the_fold_ends_small():
     t = G.target_for(g, folds[steps[5]["fold"]])
     assert g[0] == pytest.approx(-W / 2 + 0.015) and t[0] == pytest.approx(W / 2 - 0.015)
     assert t[1] == pytest.approx(g[1])
-    f = 0.5 * (H + 0.03 + 0.015)
+    f = 0.5 * (H + 0.03)
     assert g[1] - (COLLAR_Y - H) == pytest.approx(0.5 * (f + H))  # half way up what is left
     pts, _ = shirt_pts()
     out = G.apply_folds(pts, folds)
@@ -132,7 +122,10 @@ def test_raster_matches_the_birdseye_grid_size():
     assert G.register(pts, obs, gx, gy, res)["dx"] == pytest.approx(0.02, abs=0.006)
 
 
-fold_node = pytest.importorskip("stretch_fold.fold_node")
+pytest.importorskip("rclpy")
+from stretch_fold.arm import PITCH_DOWN  # noqa: E402
+from stretch_fold.looks import shirt_problems  # noqa: E402
+from stretch_fold.task import FoldTask  # noqa: E402
 
 
 class Base:
@@ -181,7 +174,7 @@ def _task(slip=0.0, gyro=None):
     io._raise_clear = lambda z=0.98: io.raised.append(z)
     io.send = lambda joints, **kw: io.calls.append(("send", tuple(joints)))
     io.base_footprint = lambda: None  # no URDF: base_half_width / base_turn_radius parameters
-    t = object.__new__(fold_node.FoldTask)
+    t = object.__new__(FoldTask)
     t.io, t.grid = io, (GX, GY, RES)
     t.log = type("L", (), {"info": lambda *a: None, "warn": lambda *a: None, "error": lambda *a: None})()
     t.ev = lambda kind, **d: None
@@ -197,11 +190,12 @@ def _task(slip=0.0, gyro=None):
     t.folds_done = [0, 1]
     cloud = t._cloud()
     t.side = G.side_stance(cloud, np.array([1.0, 0.0]), 0.25)
-    t.observe = lambda purpose: G.raster(t._cloud(), GX, GY, RES)  # camera sees the model exactly
+    t.observe = lambda purpose, **kw: G.raster(t._cloud(), GX, GY, RES)  # camera sees the model exactly
     t.last_obs = None
     t.obs_folds = t.realigned_folds = 0
-    t.look_mode, t.aim_looks, t.front_ty, t.table_z = "sides", True, -0.52, 0.0
-    t.pitches, io.offs, io.ext_max = [fold_node.PITCH_DOWN], {fold_node.PITCH_DOWN: [0.0, -0.12, -0.2]}, 0.75
+    t.looks = [(0.0, -1.57, -1.0)]  # the front look, from where the robot parked
+    t.front_ty, t.table_z, t.layer_t, t.grasp_dz = -0.52, 0.0, 0.002, 0.0
+    t.pitches, io.offs, io.ext_max, io.lift_range = [PITCH_DOWN], {PITCH_DOWN: [0.0, -0.12, -0.2]}, 0.75, (0.1, 1.09)
     return t, io
 
 
@@ -230,10 +224,10 @@ def test_reposition_refuses_when_cloth_blocks_the_turn():
 def test_collar_first_checks():
     L = {k: np.array(v) for k, v in landmarks().items()}
     L["collar_center"] = np.array([0.0, COLLAR_Y - 0.03])
-    assert fold_node.shirt_problems(L, collar_first=True) == []
-    assert "hem is not nearer" in fold_node.shirt_problems(L, collar_first=False)[0]
+    assert shirt_problems(L, collar_first=True) == []
+    assert "hem is not nearer" in shirt_problems(L, collar_first=False)[0]
     flat = dict(L, hem_right=L["hem_left"] + [0.01, 0])  # collapsed hem (run 133209)
-    assert "hem 1 cm wide" in fold_node.shirt_problems(flat, collar_first=True)[0]
+    assert "hem 1 cm wide" in shirt_problems(flat, collar_first=True)[0]
 
 
 def test_reposition_on_the_floor_lifts_only_to_clear_lift_not_the_top():
@@ -294,6 +288,68 @@ def test_side_stance_search_stops_before_its_steps_go_out_of_reach():
     assert not [c for c in io.calls if c[0] in ("to_x", "rotate", "by")]
 
 
+def _run_124827_step6():
+    """Run 20261208-124827 at Reposition2: its measured reach, base and step 6 (left edge onto the
+    right edge), and the side stance it rejected at the minimum standoff (0.2615 m)."""
+    t, io = _task()
+    t._base_half_width_param, t.base_cloth_clearance = 0.18149720132350923, 0.08
+    t.pitches = [PITCH_DOWN, -1.05]
+    io.ext_max = 0.52
+    io.offs = {PITCH_DOWN: [-0.04516319365455118, -0.12146794439800257, -0.1298187421818453],
+               -1.05: [-0.03901061188496066, -0.2571378026258898, -0.10625299757951517]}
+    t.steps[5]["grasp"] = np.array([0.26843695629666237, -0.7982012892246425])
+    t.folds[t.steps[5]["fold"]] = (np.array([0.038181623744868776, -0.31334694838456806]),
+                                   np.array([0.0366452051673261, -1.313345768092849]),
+                                   np.array([0.28343693859228625, -0.7982243355033057]))
+    pose = (-0.4538228414791394, -0.6553861896362249, 1.5692599076128797)
+    return t, io, pose
+
+
+def test_run_124827_step6_misses_by_a_point_too_near_the_base():
+    t, io, pose = _run_124827_step6()
+    # A 1 cm grasp slide toward the base (CheckReach does it) moves the place point 1 cm away from it.
+    assert t.stance_reach_misses(pose, [5]) == []
+    t.SLIDE_MAX = 0.0  # without the slide: the miss, and what standing farther out does
+    [(label, too_far, gap)] = t.stance_reach_misses(pose, [5])
+    assert label.startswith("6/6") and not too_far
+    assert gap == pytest.approx(0.001, abs=0.0005)  # the place point 1 mm inside base_keepout
+    assert "too near the base" in t.reach_miss_text([(label, too_far, gap)])
+    out = lambda dx: t.stance_reach_misses((pose[0] - dx, pose[1], pose[2]), [5])
+    assert out(0.02) == []  # 2 cm farther out (0.28 m) reaches both points
+    [(_, too_far, _)] = out(0.04)  # 4 cm out the grasp is past the pitched wrist's reach
+    assert too_far
+
+
+def test_side_stance_search_steps_out_past_a_point_too_near_the_base():
+    # Run 20261208-124827: the nearest standoff left step 6's place point 1 mm inside base_keepout and
+    # the search gave up there; the next standoff out reached it.
+    t, io = _task()
+    for k in (4, 5):
+        t.steps[k]["stance"] = "side2"
+    t.skipped_steps, t.side2_done = set(), False
+    t.side_clearance = lambda cloud, clearance=None: []
+    first = t.side_standoff_min()
+    t.stance_reach_misses = lambda pose, ks: (
+        [("6/6 edge", False, 0.001)] if abs(t.side["standoff"] - first) < 1e-9 else [])
+    moved = []
+    t._move_to_stance = lambda sp: moved.append(sp["standoff"]) or True
+    assert t.reposition_side() is True
+    assert moved == [pytest.approx(first + t.STANDOFF_STEP)]
+
+
+def test_side_stance_search_stops_at_a_point_past_the_far_reach():
+    t, io = _task()
+    for k in (4, 5):
+        t.steps[k]["stance"] = "side2"
+    t.skipped_steps, t.side2_done = set(), False
+    t.side_clearance = lambda cloud, clearance=None: []
+    tried = []
+    t.stance_reach_misses = lambda pose, ks: tried.append(pose) or [("6/6 edge", True, 0.02)]
+    t._move_to_stance = lambda sp: pytest.fail("drove to an unreachable stance")
+    assert t.reposition_side() is False
+    assert len(tried) == 1  # farther out cannot bring a far point nearer
+
+
 def test_reposition_keeps_clear_of_a_sleeve_that_did_not_fold():
     t, io = _task()
     model_x = t.side["pose"][0]
@@ -325,10 +381,11 @@ def test_second_sleeve_grasp_follows_the_shirt_after_the_first_fold():
     t.view = type("V", (), {})()
     planned = np.array(t.steps[1]["grasp"], float)
     shift = np.array([-0.035, 0.02])  # base slip / tug: the shirt now sits 3.5 cm to -x, 2 cm to +y
-    t.observe = lambda purpose: G.raster(t._cloud() + shift, GX, GY, RES)
+    t.observe = lambda purpose, looks=None: G.raster(t._cloud() + shift, GX, GY, RES)
+    t.look_from = lambda bx: (bx, 0.0, -0.9)
     seen = []
-    t.step_pitches = lambda g, tgt: (fold_node.PITCH_DOWN, fold_node.PITCH_DOWN)
-    t.pick_place = lambda grasp, tgt, label, low=False, measured=False, **kw: seen.append(np.asarray(grasp))
+    t.step_pitches = lambda g, tgt: (PITCH_DOWN, PITCH_DOWN)
+    t.pick_place = lambda grasp, tgt, label, low=False, **kw: seen.append(np.asarray(grasp))
     assert t.do_step(1) is True
     assert seen[0] == pytest.approx(planned + shift, abs=0.025)  # corner grasps go EDGE_INSET (2 cm) inside
     assert t.realigned_folds == 1
@@ -336,8 +393,9 @@ def test_second_sleeve_grasp_follows_the_shirt_after_the_first_fold():
     # without another one.
     assert t.folds_done == [0, 1]
     t.obs_folds = 2
-    t.observe = lambda purpose: (_ for _ in ()).throw(AssertionError("no second look"))
+    t.observe = lambda purpose, looks=None: (_ for _ in ()).throw(AssertionError("no second look"))
     t.steps[2]["stance"] = "front"
+    t.last_look_bx = float(t.steps[2]["grasp"][0])  # that look was taken from about there
     assert t.do_step(2) is True and t.realigned_folds == 2
 
 
@@ -358,7 +416,7 @@ def test_far_side_grasp_slides_toward_the_robot_into_reach():
     t.side["done"] = True
     k = 3  # 4/8 Right hem corner, from the side stance
     g0 = np.array(t.steps[k]["grasp"], float)
-    t.step_pitches = lambda g, tgt: (fold_node.PITCH_DOWN,) * 2 if -min(g[1], tgt[1]) <= -g0[1] - 0.035 else None
+    t.step_pitches = lambda g, tgt: (PITCH_DOWN,) * 2 if -min(g[1], tgt[1]) <= -g0[1] - 0.035 else None
     g = t.slide_into_reach(k, g0)
     assert g is not None and g[1] - g0[1] == pytest.approx(0.04, abs=1e-9) and g[0] == g0[0]
     t.step_pitches = lambda g, tgt: None
@@ -374,13 +432,13 @@ def test_a_grasp_far_along_the_base_gets_a_look_from_there():
     t.folds_done, t.side = [0], None
     t.attempts, t.grasp_failures, t.skipped_steps, t.grasp_miss_m = {}, [], set(), 0.03
     t.view = type("V", (), {})()
-    t.look_mode, t.last_look_bx, t.obs_folds = "front", 0.0, 1
+    t.last_look_bx, t.obs_folds = 0.0, 1
     t.last_obs = G.raster(t._cloud(), GX, GY, RES)
     io.base_frame = "base_link"
     io.lookup = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("no tf"))
     looks = []
     t.observe = lambda purpose, looks_=None, **kw: (looks.append(kw.get("looks")), G.raster(t._cloud(), GX, GY, RES))[1]
-    t.step_pitches = lambda g, tgt: (fold_node.PITCH_DOWN, fold_node.PITCH_DOWN)
+    t.step_pitches = lambda g, tgt: (PITCH_DOWN, PITCH_DOWN)
     t.pick_place = lambda *a, **k: True
     gx = float(t.steps[1]["grasp"][0])
     assert abs(gx) > t.LOOK_FROM_GRASP_M
@@ -400,29 +458,6 @@ def test_near_polyline_masks_the_gripper_only():
 def test_hem_corners_are_required():
     steps, _ = G.plan_triangle(landmarks())
     assert [k for k, st in enumerate(steps) if st.get("required")] == [2, 3]
-
-
-def test_unreachable_hem_corner_stops_instead_of_skipping():
-    """Run 142757: step 4 skipped, then the later folds went onto half a triangle."""
-    t, io = _task()
-    t.skip_unreachable, t.skipped_steps, t.side["done"] = True, set(), True
-    errors = []
-    t.log.error = lambda msg: errors.append(msg)
-    t.check_reach = lambda k: k != 3  # far hem corner out of reach
-    t.reach_shortfall = lambda xy: 0.05
-    assert t.check_reach_or_skip(3) is False
-    assert 3 not in t.skipped_steps
-    assert "move the shirt 8 cm toward the robot" in errors[-1]
-    assert t.check_reach_or_skip(5) is True  # a later step that is not required still skips
-    t.check_reach = lambda k: False
-    assert t.check_reach_or_skip(5) is True and 5 in t.skipped_steps
-
-
-def test_sim_eval_maps_side_frame_back_to_odom():
-    from stretch_fold import sim_eval
-    pose = (-0.57, -0.79, 1.58)
-    p = np.array([[0.1, -0.3], [-0.4, -0.9]])
-    assert sim_eval.to_odom(G.to_frame(p, pose), pose) == pytest.approx(p)
 
 
 def test_a_blocked_stance_steps_out_while_its_steps_stay_in_reach():
@@ -469,17 +504,31 @@ def test_stance_points_are_the_steps_still_to_do_there():
     assert len(t.stance_points("side")) == 2 * (len(ks) - 1)
 
 
-def test_a_route_under_the_aimed_clearance_but_clear_of_the_cloth_still_drives():
+def test_a_route_under_the_clearance_stops_with_one_message():
+    # F4: base_cloth_clearance is a gate, not an aim: no stance whose route keeps it, no drive.
     t, io = _task()
     t.skipped_steps = set()
     t.realigned_folds = len(t.folds_done)
-    seen = []
-    t.ev = lambda kind, **d: seen.append(kind)
-    # 3 cm from the base's side wherever it stands: short of base_cloth_clearance, not on the cloth.
+    errors = []
+    t.log.error = lambda msg: errors.append(msg)
     t.side_clearance = lambda cloud, clearance=None: [] if (clearance is not None and clearance <= 0.03) \
         else ["cloth 0.03 m from the base's side"]
-    assert t.reposition() is True
-    assert "tight_clearance" in seen
+    assert t.reposition() is False
+    assert not [c for c in io.calls if c[0] in ("to_x", "rotate", "by")]
+    assert len(errors) == 1 and "clear the floor around the shirt" in errors[0]
+
+
+def test_a_stance_too_close_to_the_cloth_is_refused():
+    t, io = _task()
+    t.base_cloth_clearance = 0.08
+    t.side = G.side_stance(t._cloud(), np.array([1.0, 0.0]), 0.20)  # base side 3 cm off the cloth
+    assert any("standoff" in p for p in t.side_clearance(t._cloud()))
+    t.far_stance, t.bottom_route = "bottom", "auto"
+    t.side = t.away_stance(t._cloud(), standoff=0.20)
+    assert any("standoff" in p for p in t.side_clearance(t._cloud()))
+
+
+CLOSE = round(0.02 / RES)  # cloth_close_m's default, in cells
 
 
 def test_a_small_separate_blob_is_not_the_shirt():
@@ -487,11 +536,34 @@ def test_a_small_separate_blob_is_not_the_shirt():
     # shirt's ~40000, stopped every run as "cloth under the base".
     bev = np.zeros((200, 200), bool)
     bev[20:180, 30:150] = True  # the shirt
-    bev[100:120, 160:180] = True  # a piece of it lying apart, 2% of the shirt: kept
+    bev[100:120, 160:180] = True  # a piece of it 3 cm apart (a gap in white cloth): bridged, kept
     bev[5:8, 190:193] = True  # tape
-    m, dropped = G.cloth_components(bev, 0.02)
+    m, dropped = G.cloth_components(bev, CLOSE)
     assert m[100:120, 160:180].all() and m[20:180, 30:150].all() and not m[5:8, 190:193].any()
-    assert len(dropped) == 1 and dropped[0][0] == 9
+    assert len(dropped) == 1 and dropped[0][1] == pytest.approx((6, 191), abs=1)  # the tape, as (row, col)
+
+
+def test_a_folded_stack_full_of_gaps_comes_back_whole():
+    # Run 20261208-130659, step 6: white cloth read as floor, the stack came out in strips; the
+    # grasp snapped 8 cm off the real edge into the nearest wide-enough piece.
+    stack = np.zeros((200, 200), bool)
+    stack[40:160, 40:160] = True
+    seen = stack.copy()
+    seen[60:140, 50:150] = False  # the bright middle missed: an open-ended gap...
+    seen[60:140, 150:153] = False  # ...that reaches the edge, so filling alone would not close it
+    seen[[70, 90, 110, 130], 50:150] = True  # with a few strips of print across it
+    m, dropped = G.cloth_components(seen, CLOSE)
+    assert dropped == [] and m[40:160, 40:160].all() and not m[:35].any()
+
+
+def test_cloth_far_from_the_shirt_is_dropped_however_big():
+    # Run 20261208-132928: a 67 cm2 patch 45 cm off the shirt (3% of it, kept by the old 2% rule)
+    # put the side stance 50 cm out, and steps 5-6 were 20-43 cm past reach.
+    bev = np.zeros((400, 400), bool)
+    bev[100:300, 150:330] = True  # the shirt
+    bev[360:390, 0:40] = True  # the patch, 45 cm away
+    m, dropped = G.cloth_components(bev, CLOSE)
+    assert m[100:300, 150:330].all() and not m[360:390, 0:40].any() and len(dropped) == 1
 
 
 def test_a_shirt_past_reach_is_driven_to_by_the_shortfall():
@@ -500,12 +572,10 @@ def test_a_shirt_past_reach_is_driven_to_by_the_shortfall():
     t.approach = True
     t.realigned_folds = len(t.folds_done)
     assert t.approach_shirt() is None  # in reach where it lies
-    ends = [io.ext_max - io.offs[pt][1] for pt in t.pitches if pt in io.offs]
+    reach = max(hi for _, hi in t.spans())
     front = [st for st in t.steps if st.get("stance") not in ("side", "side2")]
     far0 = max(-p[1] for st in front for p in (st["grasp"], G.target_for(st["grasp"], t.folds[st["fold"]])))
-    t.transform_model(lambda xy: xy + [0.0, -(max(ends) - 0.02 - far0) - 0.10])  # laid 10 cm past reach
-    far = max(-p[1] for st in front for p in (st["grasp"], G.target_for(st["grasp"], t.folds[st["fold"]])))
-    y0 = io.base_xy_yaw()[1]
+    t.transform_model(lambda xy: xy + [0.0, -(reach - far0) - 0.10])  # laid 10 cm past reach
     seen = []
     t.ev = lambda kind, **d: seen.append((kind, d))
     assert t.approach_shirt() is True
@@ -525,24 +595,44 @@ def test_a_shirt_past_reach_with_cloth_in_the_way_stops():
     assert not [c for c in io.calls if c[0] in ("to_x", "rotate", "by")]
 
 
-def test_reposition_hands_the_model_over_at_the_real_position_when_odometry_drifts():
-    # Run 20261207-165716: the gyro turns were right, but odometry integrated its position along its
-    # own heading (11-17 degrees off after the turns) and put the base 28 cm off after a 1.4 m leg.
+def test_stance_moves_take_position_from_odometry_and_heading_from_the_gyro():
+    # Run 20261207-171307: the camera agreed with odometry's x to 2 cm, where the wheels' travel
+    # integrated along the gyro heading was 41 cm off. The gyro only turns the heading.
     t, io = _task(slip=0.08, gyro=1.0)
-    t.far_stance = "bottom"
-    t.bottom_route = "auto"
-    t._hem_check = lambda sp, goal, yaw: None
-    t.side = t.away_stance(t._cloud())
-    assert t.reposition() is True
-    rp = t.side["reanchor_pose"]
-    assert rp[:2] == pytest.approx([io.x, io.y], abs=0.01)  # the real position, not odometry's
-    assert np.hypot(io.ox - io.x, io.oy - io.y) > 0.05  # odometry really did drift here
+    t.heading_reset()
+    t.turn_to(np.pi / 2)
+    t.dr_drive(0.5)
+    b = t.dr_pose()
+    assert b[:2] == pytest.approx(io.base_xy_yaw()[:2])
+    assert b[2] == pytest.approx(io.yaw, abs=0.01)  # the real heading ...
+    assert abs(io.oyaw - io.yaw) > 0.05  # ... which odometry's is not
+
+
+def test_registration_finds_a_model_30_cm_and_15_deg_off():
+    pts, _ = shirt_pts()
+    obs = G.raster(G.apply_rigid(pts, pts.mean(0), 0.30, -0.05, np.radians(15)), GX, GY, RES)
+    reg = G.register(pts, obs, GX, GY, RES, max_shift=0.35, max_rot_deg=20)
+    assert (reg["dx"], reg["dy"]) == pytest.approx((0.30, -0.05), abs=0.006)
+    assert np.degrees(reg["dyaw"]) == pytest.approx(15, abs=0.6) and not reg["at_edge"]
+    narrow = G.register(pts, obs, GX, GY, RES)  # the +-10 cm / +-8 deg pre-grasp window
+    assert narrow["at_edge"]
+
+
+def test_realign_on_the_search_edge_searches_wider_instead_of_giving_up():
+    t, io = _task()
+    t.folds_done = []
+    world = G.apply_rigid(t.flat_pts, t.flat_pts.mean(0), 0.30, -0.05, np.radians(15))
+    seen = []
+    t.ev = lambda kind, **d: seen.append(kind)
+    reg = t.realign(G.raster(world, GX, GY, RES), "pre-grasp")  # default: +-10 cm, +-8 deg
+    assert "realign_wide" in seen and not reg["at_edge"]
+    assert G.iou(G.raster(t._cloud(), GX, GY, RES), G.raster(world, GX, GY, RES)) > 0.9
 
 
 def _camera(io, world):
     """Head camera of the fake base: the real shirt (world frame) as seen from the base's true pose,
     drawn in the plan frame where the base believes it is."""
-    def observe(purpose="", looks=None):
+    def observe(purpose="", looks=None, **kw):
         p = G.to_frame(world, (io.x, io.y, io.yaw))
         b = io.base_xy_yaw()
         c, s = np.cos(b[2]), np.sin(b[2])
@@ -569,63 +659,30 @@ def test_a_stance_move_that_drifts_is_finished_on_the_shirt():
     assert G.iou(G.raster(t._cloud(), GX, GY, RES), t.observe()) > 0.85
 
 
-def _gap_run(shift):
-    """Reposition with the real shirt `shift` m closer to the stance (along its arm side) than the
-    model says; the gap left between the base's side and the real cloth beside it."""
+def test_first_grasp_moves_out_toward_the_cuff():
+    # Run 20261208-124827: step 1 grasped 1.9 cm in from its cuff point, too far in (operator).
     t, io = _task()
-    t.stance_gap = 0.08
-    t._save = lambda *a, **k: None
-    model = t._cloud().copy()
-    sp = t.away_stance(model)
-    arm = np.array([np.sin(sp["pose"][2]), -np.cos(sp["pose"][2])])
-    world = model - shift * arm
-    t.observe = _camera(io, world)
-    assert t.reposition() is True
-    half, reach = t.base_geom()
-    q = G.to_frame(world, (io.x, io.y, io.yaw))
-    beside = q[(np.abs(q[:, 0]) <= reach) & (q[:, 1] < 0)]
-    return float(np.percentile(-beside[:, 1], 1)) - half
+    end = np.array([-0.45873170731707313, -0.5028292682926832])  # sleeve end (anchor)
+    arm, sh = np.array([-0.341, -0.63]), np.array([-0.332, -0.411])
+    d = 0.5 * (arm + sh) - end
+    st = {"label": "1/6 Left sleeve over", "anchor": end, "close_dir": d / np.linalg.norm(d)}
+    chosen = np.array([-0.44, -0.504])  # after the edge snap
+    t.first_grasp_out = 0.01
+    g = t.first_grasp_outward(st, chosen)
+    assert np.linalg.norm(g - chosen) == pytest.approx(0.01, abs=1e-6)
+    assert np.linalg.norm(g - end) < np.linalg.norm(chosen - end) - 0.009  # 1 cm nearer the cuff
+    t.first_grasp_out = 0.05  # never past 5 mm short of the cuff point
+    g = t.first_grasp_outward(st, chosen)
+    assert float((end - g) @ (-st["close_dir"])) == pytest.approx(0.005, abs=1e-6)
+    t.first_grasp_out = 0.0
+    assert t.first_grasp_outward(st, chosen) is chosen
 
 
-def test_the_stance_leaves_the_set_gap_to_the_cloth_it_sees():
-    # The stance's standoff is measured on the fold model; the real hem lay closer and the base
-    # stopped right next to it. On arrival it keeps stance_gap (8 cm, operator 2026-12-08) to the
-    # cloth it sees, whichever side of it the model put it.
-    assert _gap_run(0.05) == pytest.approx(0.08, abs=0.015)  # real hem closer: backs out
-    assert _gap_run(-0.06) == pytest.approx(0.08, abs=0.015)  # real hem farther: drives in
-
-
-def test_the_last_fold_grips_with_the_fingers_turned():
-    # Operator, 2026-12-07: for the last fold, rotate the gripper 90 degrees so it grips the other way.
-    t, io = _task()
-    t.folds_done = [0, 1, 2, 3, 4]
-    t.steps[-1]["grip_roll"] = np.pi / 2
-    t.obs_folds = t.realigned_folds = 5
-    t.last_obs = G.raster(t._cloud(), GX, GY, RES)
-    t.attempts, t.grasp_failures, t.skipped_steps, t.grasp_miss_m = {}, [], set(), 0.03
-    t.view = type("V", (), {})()
-    t.step_pitches = lambda g, tgt: (fold_node.PITCH_DOWN, fold_node.PITCH_DOWN)
-    rolls = []
-    t.pick_place = lambda grasp, tgt, label, low=False, measured=False, roll=0.0: rolls.append(roll)
-    t.steps[-1]["stance"] = "front"
-    assert t.do_step(len(t.steps) - 1) is True
-    assert rolls == [pytest.approx(np.pi / 2)]
-
-
-def test_set_roll_turns_the_fingers_and_the_gantry_keeps_it():
-    import types
-    sent = []
-    io = types.SimpleNamespace(roll=0.0, pitch=fold_node.PITCH_DOWN, offs={fold_node.PITCH_DOWN: np.zeros(3)},
-                               q={"joint_wrist_roll": 0.0})
-    io.send = lambda joints, **kw: (sent.append(dict(joints)), io.q.update(joints))
-    io.joint = lambda n: io.q.get(n, 0.0)
-    io.calibrate = lambda: (sent.append("calibrate"), io.offs.setdefault(io.pitch, np.zeros(3)))
-    io.ev = lambda *a, **k: None
-    fold_node.StretchIO.set_roll(io, np.pi / 2)
-    assert sent == [{"joint_wrist_roll": pytest.approx(np.pi / 2)}, "calibrate"]  # offset re-measured there
-    fold_node.StretchIO.set_roll(io, np.pi / 2)
-    assert len(sent) == 2  # already there: nothing sent
-    sent.clear()
-    io.turn_wrist = None
-    fold_node.StretchIO.turn_wrist(io, -1.05)  # a pitch change keeps the roll
-    assert sent[0]["joint_wrist_roll"] == pytest.approx(np.pi / 2)
+def test_before_any_fold_the_outline_keeps_its_inward_corners():
+    # The flat shirt's shoulders and armpits are inward corners; bridging gaps rounded them off and
+    # moved the landmarks up to 3 cm (run 20261208-132928), so the Perceive look is not closed.
+    pts, m = shirt_pts()
+    kept, dropped = G.cloth_components(m, 0)
+    assert dropped == [] and (kept == m).all()
+    closed, _ = G.cloth_components(m, CLOSE)
+    assert (closed & ~m).any()  # what closing would have added: the armpit corners

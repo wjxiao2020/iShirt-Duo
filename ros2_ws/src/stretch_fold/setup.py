@@ -24,9 +24,8 @@ setup(
     entry_points={
         "console_scripts": [
             "fold_node = stretch_fold.fold_node:main",
-            "sim_driver = stretch_fold.sim_driver:main",
-            "sim_eval = stretch_fold.sim_eval:main",
             "replay = stretch_fold.replay:main",
+            "run_stats = stretch_fold.run_stats:main",
             "label_run = stretch_fold.runlog:label_main",
             "viewer = stretch_fold.viewer:main",
             "push_runs = stretch_fold.push_runs:main",

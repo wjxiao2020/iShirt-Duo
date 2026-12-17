@@ -74,7 +74,8 @@ def test_a_shape_nothing_like_the_model_keeps_the_model_step():
     assert r is None and info["why"]
 
 
-fold_node = pytest.importorskip("stretch_fold.fold_node")
+pytest.importorskip("rclpy")
+from stretch_fold.arm import PITCH_DOWN  # noqa: E402
 
 
 def test_do_step_grasps_the_re_found_tip():
@@ -85,7 +86,7 @@ def test_do_step_grasps_the_re_found_tip():
     real = {2: _off(t.folds[2], 0.025, 4.0), 3: _off(t.folds[3], -0.02, -3.0)}
     flat = t.flat_pts
 
-    def observe(purpose):
+    def observe(purpose, looks=None, **kw):
         t.n_obs += 1
         return G.raster(G.apply_folds(flat, [real.get(i, t.folds[i]) for i in t.folds_done]), *GRID)
 
@@ -96,8 +97,8 @@ def test_do_step_grasps_the_re_found_tip():
     t.realign = lambda obs, why, **kw: None  # the rigid fit is tested elsewhere
     events, seen = [], []
     t.ev = lambda kind, **d: events.append((kind, d))
-    t.step_pitches = lambda g, tgt: (fold_node.PITCH_DOWN, fold_node.PITCH_DOWN)
-    t.pick_place = lambda grasp, tgt, label, low=False, measured=False, **kw: seen.append(np.asarray(grasp))
+    t.step_pitches = lambda g, tgt: (PITCH_DOWN, PITCH_DOWN)
+    t.pick_place = lambda grasp, tgt, label, low=False, **kw: seen.append(np.asarray(grasp))
     planned = np.asarray(t.steps[4]["grasp"], float)
     before = observe("reference")  # the cloth before this step folds it
     t.n_obs = 0

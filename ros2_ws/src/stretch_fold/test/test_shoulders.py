@@ -3,10 +3,7 @@ without a collar notch (run 142633: a flat-laid tee showed a smooth dome at the 
 import numpy as np
 import pytest
 
-from stretch_fold import use_fold_lib
-
-use_fold_lib()
-from fold import perception as P  # noqa: E402
+from stretch_fold import perception as P
 
 
 def edge(*corners, step=0.002):

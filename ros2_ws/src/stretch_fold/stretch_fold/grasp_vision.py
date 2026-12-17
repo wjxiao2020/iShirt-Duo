@@ -66,13 +66,13 @@ def _points(depth, K, R, t):
 
 
 def hidden_area(ref, depth, K, R, t, grasp_xyz, radius=0.06, ring=0.12, finger_clear=0.015, nearer=0.02,
-                min_points=200):
+                min_points=200, exclude=None):
     """Area (cm^2) of the surface under the gripper that something now hides, compared with `ref`:
-    the same camera, gripper closed and empty, at the same height over the same spot, just before
-    the grasp went down.
+    the same camera, gripper empty, over the same spot, just before the grasp went down.
 
     The camera rides on the gripper, so the fingers sit on the same pixels in both frames and
-    cancel out. What a held pinch adds is cloth between the fingertips and the surface, close to
+    cancel out; with `ref` taken open (at hover), `exclude` (bool image) masks the pixels the
+    closed fingers cover, which see the surface in `ref`. What a held pinch adds is cloth between the fingertips and the surface, close to
     the camera: those pixels read nearer than in `ref`, or (too close for the D405, or a ragged
     cloth edge) give no reading at all. Both count as hidden. With nothing held the surface under
     the gripper reads as it did in `ref`.
@@ -90,6 +90,8 @@ def hidden_area(ref, depth, K, R, t, grasp_xyz, radius=0.06, ring=0.12, finger_c
     depth = np.where(np.isfinite(depth) & (depth > 0), depth, np.nan)
     v, u, z0, P = _points(ref, K, R, t)
     surf = P[:, 2] < g[2] - finger_clear
+    if exclude is not None:
+        surf &= ~np.asarray(exclude, bool)[v, u]
     r = np.hypot(P[:, 0] - g[0], P[:, 1] - g[1])
     look, outer = surf & (r <= radius), surf & (r > radius) & (r <= ring)
     if look.sum() < min_points:

@@ -43,20 +43,28 @@ def mask_points(bev, grid_x, grid_y, res):
     return np.c_[grid_x[0] + c * res, grid_y[0] + r * res]
 
 
-def cloth_components(bev, min_frac):
-    """The cloth in a bird's-eye mask: its connected pieces at least min_frac of the largest one.
-    Returns (mask, dropped): dropped lists the other pieces as (cells, (row, col) centroid). A small
-    blob that is not the floor's colour (a strip of red tape 10 cm from the base, runs
-    20261207-164945 to 165538) is not the shirt, and planning around it as cloth stopped the run."""
+def cloth_components(bev, close_cells):
+    """The shirt in a bird's-eye mask: gaps up to 2 x close_cells bridged (a morphological close;
+    0: none), holes filled, then only the largest piece. Returns (mask, dropped): dropped lists the other
+    pieces as (cells, (row, col) centroid).
+    Bright white cloth reads as floor in patches: the folded stack of run 20261208-130659 came out
+    as three pieces full of gaps, and the grasp snapped 8 cm into it off the real edge; closed and
+    filled, the snap moved it 1 cm. Anything still apart is not the shirt: a strip of red tape by
+    the base (runs 20261207-164945 to 165538), something 45 cm off at the edge of the view that
+    put the side stance 50 cm out (run 20261208-132928)."""
     import cv2
+    from scipy import ndimage
     b = np.asarray(bev).astype(np.uint8)
+    if close_cells > 0:
+        k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * close_cells + 1, 2 * close_cells + 1))
+        b = cv2.morphologyEx(b, cv2.MORPH_CLOSE, k)
+    b = ndimage.binary_fill_holes(b).astype(np.uint8)
     n, lbl, st, cen = cv2.connectedComponentsWithStats(b, connectivity=8)
     if n <= 2:
-        return np.asarray(bev, bool), []
-    areas = st[1:, cv2.CC_STAT_AREA]
-    keep = np.flatnonzero(areas >= min_frac * areas.max()) + 1
-    dropped = [(int(st[i, cv2.CC_STAT_AREA]), (float(cen[i, 1]), float(cen[i, 0]))) for i in range(1, n) if i not in keep]
-    return np.isin(lbl, keep), dropped
+        return b.astype(bool), []
+    keep = 1 + int(np.argmax(st[1:, cv2.CC_STAT_AREA]))
+    dropped = [(int(st[i, cv2.CC_STAT_AREA]), (float(cen[i, 1]), float(cen[i, 0]))) for i in range(1, n) if i != keep]
+    return lbl == keep, dropped
 
 
 def reflect(xy, a, b, side_point):
@@ -70,73 +78,6 @@ def reflect(xy, a, b, side_point):
     flap = np.sign(dist) == s
     xy[flap] -= 2 * dist[flap, None] * n
     return xy
-
-
-def plan_from_landmarks(L):
-    """Standard one-arm t-shirt fold (same as sim/stage3_shirt_fold.py, returning points).
-
-    Returns (steps, folds). steps: list of dicts {label, grasp (xy), fold (index)}.
-    folds: list of (a, b, flap_point): line a-b, flap = side of flap_point.
-    """
-    L = {k: np.asarray(v, float) for k, v in L.items()}
-    W = L["hem_right"][0] - L["hem_left"][0]
-    cx = 0.5 * (L["hem_left"][0] + L["hem_right"][0])
-    hem_y = 0.5 * (L["hem_left"][1] + L["hem_right"][1])
-    sh_y = 0.5 * (L["shoulder_left"][1] + L["shoulder_right"][1])
-    up = np.array([0.0, np.sign(sh_y - hem_y)])
-    third = W / 6.0
-    sleeve_l = 0.5 * (L["sleeve_left_high"] + L["sleeve_left_low"])
-    sleeve_r = 0.5 * (L["sleeve_right_high"] + L["sleeve_right_low"])
-    hem_mid = np.array([cx, hem_y]) + 0.01 * up
-    sh_l = L["shoulder_left"] + np.array([0.02, 0]) - 0.03 * up
-    sh_r = L["shoulder_right"] + np.array([-0.02, 0]) - 0.03 * up
-    hem_l = L["hem_left"] + np.array([0.01, 0]) + 0.01 * up
-    hem_r = L["hem_right"] + np.array([-0.01, 0]) + 0.01 * up
-    folds = [
-        (L["armpit_left"], L["shoulder_left"], sleeve_l),
-        (L["armpit_right"], L["shoulder_right"], sleeve_r),
-        (np.array([cx - third, hem_y]), np.array([cx - third, sh_y]), hem_l),
-        (np.array([cx + third, hem_y]), np.array([cx + third, sh_y]), hem_r),
-        (np.array([cx - 1, 0.5 * (hem_y + sh_y)]), np.array([cx + 1, 0.5 * (hem_y + sh_y)]), hem_mid),
-    ]
-    steps = [
-        {"label": "1/7 Left sleeve in", "grasp": sleeve_l, "fold": 0},
-        {"label": "2/7 Right sleeve in", "grasp": sleeve_r, "fold": 1},
-        {"label": "3/7 Left side: hem corner", "grasp": hem_l, "fold": 2},
-        {"label": "4/7 Left side: shoulder", "grasp": sh_l, "fold": 2},
-        {"label": "5/7 Right side: hem corner", "grasp": hem_r, "fold": 3},
-        {"label": "6/7 Right side: shoulder", "grasp": sh_r, "fold": 3},
-        {"label": "7/7 Hem up to shoulders", "grasp": hem_mid, "fold": 4},
-    ]
-    return steps, folds
-
-
-def plan_towel(L, inset=0.015):
-    """Square towel folded into quarters with one arm: left half over right, then far half
-    toward the robot. L: near_left, near_right, far_left, far_right (near = robot side).
-
-    Same (steps, folds) format as plan_from_landmarks. Both fold lines are mid-lines of the
-    towel, so the second one still bisects the doubled right half after the first fold.
-    """
-    L = {k: np.asarray(v, float) for k, v in L.items()}
-    nl, nr, fl, fr = L["near_left"], L["near_right"], L["far_left"], L["far_right"]
-    c = 0.25 * (nl + nr + fl + fr)
-    toward = lambda p, q: p + inset * (q - p) / max(np.linalg.norm(q - p), 1e-9)
-    near_mid, far_mid = 0.5 * (nl + nr), 0.5 * (fl + fr)
-    left_mid, right_mid = 0.5 * (nl + fl), 0.5 * (nr + fr)
-    folds = [
-        (near_mid, far_mid, left_mid),   # vertical mid-line; the left half is the flap
-        (left_mid, right_mid, far_mid),  # horizontal mid-line; the far half is the flap
-    ]
-    # After fold 0 the cloth is the right half, doubled: its far edge runs far_mid -> far_right.
-    far_right_q = 0.5 * (far_mid + right_mid)  # centre of the far-right quarter
-    steps = [
-        {"label": "1/4 Left half over: near-left corner", "grasp": toward(nl, c), "fold": 0},
-        {"label": "2/4 Left half over: far-left corner", "grasp": toward(fl, c), "fold": 0},
-        {"label": "3/4 Far half down: far-right corner", "grasp": toward(fr, far_right_q), "fold": 1},
-        {"label": "4/4 Far half down: far crease end", "grasp": toward(far_mid, far_right_q), "fold": 1},
-    ]
-    return steps, folds
 
 
 def target_for(grasp_xy, fold):
@@ -210,23 +151,26 @@ def shirt_axes(L):
 
 
 def plan_triangle(L, inset=0.015, overshoot=0.03):
-    """Fold in six pick-places (same (steps, folds) format as plan_from_landmarks):
+    """Fold in six pick-places :
 
     1-2. Each sleeve: the middle of the cuff edge, `inset` in toward the body, over the
          armpit-shoulder line.
     3-4. Each hem corner up and in at 45 degrees to the centre line, half the hem width above
          the hem: the two flaps make a triangle with its tip at the hem centre.
-    5.   The tip up so the point gripped (`inset` in from it) lands `overshoot` past the top of
-         the collar (the collar_center landmark, or the shoulder line if it is lower), so the
-         tip lies on top of the collar, not tucked under it.
+    5.   The tip up to `overshoot` past the shoulder line (the collar), so it lies on top of the
+         collar, not tucked under it.
     6.   The middle of the left edge all the way over onto the right edge (fold line: the centre
-         line).
+         line). "edge_mid": before grasping, the grasp is put at the middle of the side as seen
+         (edge_middle), not where the model expects it.
 
     Steps carry "stance": "front" (sleeves, from where the robot parks) or "side" (the rest,
-    after FoldTask.reposition has moved the robot to the shirt's -x side)."""
+    after FoldTask.reposition has moved the robot to the shirt's -x side), and "close_dir": the unit
+    vector (plan frame) the jaws close along, across the edge at the anchor (StretchIO.jaw_roll).
+    Closing along the edge instead pinches a fold of cloth, or nothing, between the finger pads."""
     P = {k: np.asarray(v, float) for k, v in L.items()}
     c, u, v, W, H = shirt_axes(P)
     at = lambda s, t: c + s * u + t * v
+    unit = lambda d: np.asarray(d, float) / max(float(np.linalg.norm(d)), 1e-9)
     # Sleeve "left/right" by plan-frame x (the perceived names flip with the shirt's orientation).
     sides = []
     for name in ("left", "right"):
@@ -241,12 +185,9 @@ def plan_triangle(L, inset=0.015, overshoot=0.03):
         grasp = end + min(inset, 0.5 * n) * d / max(n, 1e-9)
         folds.append((arm, sh, end))
         steps.append({"label": f"{i + 1}/6 {'Left' if i == 0 else 'Right'} sleeve over", "grasp": grasp,
-                      "anchor": end, "fold": i, "stance": "front"})
+                      "anchor": end, "fold": i, "stance": "front", "close_dir": unit(d)})
     h = 0.5 * W  # 45 degrees: the corners meet half the hem width above the hem
-    # The collar's top edge stands ~3 cm above the shoulder line: a tip aimed 3 cm past the shoulders
-    # landed at the collar, and the gripped point (inset in from the tip) below it (run 20261208).
-    top = max(H, float((P["collar_center"] - c) @ v)) if "collar_center" in P else H
-    f = 0.5 * (top + overshoot + inset)  # the grasp (inset up from the tip) lands at 2 f - inset = top + overshoot
+    f = 0.5 * (H + overshoot)  # the tip (at the hem centre) lands at 2 f = H + overshoot
     mid = 0.5 * (f + H)  # half way up what is left after step 5
     folds += [
         (at(0, 0), at(-h, h), at(-0.5 * W, 0)),
@@ -254,83 +195,55 @@ def plan_triangle(L, inset=0.015, overshoot=0.03):
         (at(-1, f), at(1, f), at(0, 0)),
         (at(0, 0), at(0, 1), at(-0.5 * W, mid)),
     ]
-    # (label, grasp, fold, anchor: the edge / corner point picked up; the gripper camera moves the
-    # grasp to edge_inset from the real edge nearest it, FoldTask.edge_correct)
+    # (label, grasp, fold, anchor: the edge / corner point picked up, close_dir: a corner closes
+    # along its bisector, into the cloth; an edge across itself)
     side = [
-        ("3/6 Left hem corner to the centre", at(-0.5 * W + inset, inset), 2, at(-0.5 * W, 0)),
-        ("4/6 Right hem corner to the centre", at(0.5 * W - inset, inset), 3, at(0.5 * W, 0)),
-        ("5/6 Hem tip up past the collar", at(0, inset), 4, at(0, 0)),
-        ("6/6 Left edge over onto the right edge", at(-0.5 * W + inset, mid), 5, at(-0.5 * W, mid)),
+        ("3/6 Left hem corner to the centre", at(-0.5 * W + inset, inset), 2, at(-0.5 * W, 0), unit(u + v)),
+        ("4/6 Right hem corner to the centre", at(0.5 * W - inset, inset), 3, at(0.5 * W, 0), unit(-u + v)),
+        ("5/6 Hem tip up past the collar", at(0, inset), 4, at(0, 0), v),
+        ("6/6 Left edge over onto the right edge", at(-0.5 * W + inset, mid), 5, at(-0.5 * W, mid), u),
     ]
     # Steps 3-4 make the triangle every later fold is laid on: without one of them the rest folds a
-    # half-made shape, so they are never skipped (skip_unreachable), the fold stops instead.
-    steps += [{"label": lab, "grasp": g, "anchor": a, "fold": f_, "stance": "side",
-               **({"required": True} if f_ in (2, 3) else {})} for lab, g, f_, a in side]
+    # half-made shape, so they are never skipped, the fold stops instead.
+    steps += [{"label": lab, "grasp": g, "anchor": a, "fold": f_, "stance": "side", "close_dir": cd,
+               **({"required": True} if f_ in (2, 3) else {}), **({"edge_mid": True} if f_ == 5 else {})}
+              for lab, g, f_, a, cd in side]
     return steps, folds
 
 
-# ---- rectangle fold (fold_style:=rectangle): same lay-out and stances as the triangle fold,
-# but folded into a W/2 x H/2 rectangle
+def edge_middle(obs, grid, fold, inset=0.015, band=0.015, min_pts=50):
+    """The middle of the flap's outer edge in a look: the cloth on the flap side of the fold line
+    (fold = (a, b, flap side point)), its extent along the line (robust ends), and at half way the
+    edge farthest out from the line. Returns (anchor on the edge, grasp `inset` in from it toward the
+    line) or None when too little cloth is seen there. Step 6 grasps here: the folded stack's side
+    is not where the model puts it (the hem corners and tip bunch and slide), and a grasp off the
+    middle swings the flap over crooked."""
+    a, b, sp = (np.asarray(p, float) for p in fold)
+    d = (b - a) / max(float(np.linalg.norm(b - a)), 1e-9)
+    n = np.array([-d[1], d[0]])
+    if (sp - a) @ n < 0:
+        n = -n
+    P = mask_points(obs, *grid)
+    if not len(P):
+        return None
+    out, along = (P - a) @ n, (P - a) @ d
+    flap = out > 0
+    if flap.sum() < min_pts:
+        return None
+    lo, hi = np.percentile(along[flap], [1, 99])
+    mid = 0.5 * (lo + hi)
+    near = flap & (np.abs(along - mid) < band)
+    if near.sum() < 5:
+        return None
+    e = float(np.percentile(out[near], 98))  # the edge, robust to a speck
+    if e < 2 * inset:
+        return None
+    anchor = a + mid * d + e * n
+    return anchor, anchor - inset * n
 
-def plan_rectangle(L, inset=0.03):
-    """Fold in five pick-places (same (steps, folds) format as plan_from_landmarks):
 
-    1-2. Right sleeve in, then left: the middle of the cuff, `inset` in along the sleeve, over the
-         body's side line (through the armpit, along the shirt), so the whole sleeve lands on the
-         body. (The cuff's shoulder-side corner over the armpit-shoulder line folded the sleeve
-         onto itself, run 20261202-111505; a grasp on the outline itself missed the cloth.)
-    3-4. Left half onto the right half, about the centre line: the left shoulder onto the right
-         shoulder, then the left hem corner onto the right hem corner.
-    5.   Collar down to the hem (fold line half way up).
-
-    "Left" / "right" are by plan-frame x: right = +x, toward the robot's front. Sleeves are done
-    from where the robot parks ("front": collar toward the robot, sleeves near it, carried along
-    the base); right first leaves the base at the -x end, where Reposition goes. Steps 3-5 are
-    done from the shirt's -x side ("side"): there the left half is the near half, so steps 3-4
-    reach out straight across the shirt (near grasp, wrist down; place at the far edge), and the
-    last fold is carried along the base."""
-    P = {k: np.asarray(v, float) for k, v in L.items()}
-    c, u, v, W, H = shirt_axes(P)
-    at = lambda s, t: c + s * u + t * v
-    uv = lambda p: np.array([(p - c) @ u, (p - c) @ v])
-    sides = []
-    for name in ("left", "right"):
-        end = P.get(f"sleeve_{name}_end", P.get(f"sleeve_{name}_high", P.get(f"sleeve_{name}_top")))
-        sides.append((end, P[f"armpit_{name}"], P[f"shoulder_{name}"]))
-    sides.sort(key=lambda s: s[0][0])  # [left (-x), right (+x)]
-    (end_l, arm_l, sh_l), (end_r, arm_r, sh_r) = sides
-
-    def cuff_grasp(end, arm):
-        d = arm - end
-        return end + min(inset, 0.5 * float(np.linalg.norm(d))) * d / max(float(np.linalg.norm(d)), 1e-9)
-
-    folds = [
-        (arm_r, arm_r + v, end_r),  # side line through the armpit, along the shirt; the sleeve is the flap
-        (arm_l, arm_l + v, end_l),
-        (at(0, 0), at(0, 1), at(-0.5 * W, 0.5 * H)),  # centre line, left half is the flap
-        (at(-1, 0.5 * H), at(1, 0.5 * H), at(0, H)),  # half way up, the top is the flap
-    ]
-    # Top edge of the folded half at a quarter of the width: the shoulder line out to the
-    # shoulder, then the sleeve fold line down to the armpit.
-    s_sh, s_arm = uv(sh_r), uv(arm_r)
-    q = 0.25 * W
-    if q <= s_sh[0] or s_arm[0] <= s_sh[0]:
-        top_q = s_sh[1]
-    else:
-        f = min(1.0, (q - s_sh[0]) / (s_arm[0] - s_sh[0]))
-        top_q = s_sh[1] + f * (s_arm[1] - s_sh[1])
-    steps = [
-        {"label": "1/5 Right sleeve in", "grasp": cuff_grasp(end_r, arm_r), "anchor": end_r, "fold": 0, "stance": "front"},
-        {"label": "2/5 Left sleeve in", "grasp": cuff_grasp(end_l, arm_l), "anchor": end_l, "fold": 1, "stance": "front"},
-        # Steps 3-4 fold the half every later fold is laid on: never skipped (see plan_triangle).
-        {"label": "3/5 Left shoulder onto the right shoulder", "grasp": sh_l + inset * u - inset * v, "anchor": sh_l,
-         "fold": 2, "stance": "side", "required": True},
-        {"label": "4/5 Left hem corner onto the right hem corner", "grasp": at(-0.5 * W + inset, inset),
-         "anchor": at(-0.5 * W, 0), "fold": 2, "stance": "side", "required": True},
-        {"label": "5/5 Collar down to the hem", "grasp": at(q, max(0.5 * H + inset, top_q - 2 * inset)),
-         "anchor": at(q, top_q), "fold": 3, "stance": "side"},
-    ]
-    return steps, folds
+# ---- stances: where the base stands for the steps out of reach from where it parked, and the
+# route there
 
 
 def to_frame(xy, pose):
@@ -416,12 +329,16 @@ def bottom_stance(cloud, v, standoff, base_xy=(0.0, 0.0), turn_clear=0.42, max_f
             "routes": [r for _, r in routes]}
 
 
-def route_problems(cloud, start, route, end, half_width, turn_clear, clearance):
+def route_problems(cloud, start, route, end, half_width, turn_clear, clearance, from_start=False):
     """Cloth in the way of a base route: start -> each turn point in `route` -> end, driving in
     straight lines (base half_width + clearance off the cloth), turning in place at each turn
-    point (turn_clear off the cloth). List of str, empty when the way is clear."""
+    point (turn_clear off the cloth). List of str, empty when the way is clear.
+    from_start: a base already nearer the cloth than clearance may still drive where it never
+    gets nearer than it is at start (a correction away from the cloth)."""
     pts = [np.asarray(p, float)[:2] for p in [start, *route, end]]
     problems = []
+    if from_start and len(cloud):
+        clearance = min(clearance, float(np.min(np.linalg.norm(cloud - pts[0], axis=1))) - half_width)
     for i, (p, q) in enumerate(zip(pts[:-1], pts[1:])):
         d = q - p
         L = float(np.linalg.norm(d))
@@ -438,40 +355,90 @@ def route_problems(cloud, start, route, end, half_width, turn_clear, clearance):
     return problems
 
 
+def _shift_scores(pts, ob, grid_x, grid_y, res, n):
+    """IoU of the points rastered at res and shifted by every whole number of cells in [-n, n] on x
+    and y, against ob (the observed mask at res): the same score as iou(raster(pts + shift), ob),
+    for all shifts at once. Returns (shift offsets in cells (k, 2) as (dx, dy), scores (k,))."""
+    ny, nx = ob.shape
+    c = np.round((pts[:, 0] - grid_x[0]) / res).astype(int) + n
+    r = np.round((pts[:, 1] - grid_y[0]) / res).astype(int) + n
+    keep = (r >= 0) & (r < ny + 2 * n) & (c >= 0) & (c < nx + 2 * n)
+    cells = np.zeros((ny + 2 * n, nx + 2 * n), bool)  # padded: a shift may bring a point onto the grid
+    cells[r[keep], c[keep]] = True
+    r, c = np.nonzero(cells)
+    r, c = r - n, c - n
+    k = np.arange(-n, n + 1)
+    dx, dy = (a.ravel() for a in np.meshgrid(k, k))
+    R, C = r[:, None] + dy[None, :], c[:, None] + dx[None, :]
+    ok = (R >= 0) & (R < ny) & (C >= 0) & (C < nx)
+    inter = np.count_nonzero(ob[np.where(ok, R, 0), np.where(ok, C, 0)] & ok, axis=0)
+    union = ok.sum(0) + np.count_nonzero(ob) - inter
+    return np.c_[dx, dy], np.where(union > 0, inter / np.maximum(union, 1), 0.0)
+
+
+def _rot(pts, c0, dyaw):
+    cs, sn = np.cos(dyaw), np.sin(dyaw)
+    return (pts - c0) @ np.array([[cs, sn], [-sn, cs]]) + c0
+
+
 def register(pred, obs, grid_x, grid_y, res, max_shift=0.10, max_rot_deg=8.0):
     """Rigid 2D correction (x, y, yaw about the predicted centroid) that best overlays the
     predicted cloth points on the observed mask (IoU). Returns dict c0 (rotation centre), dx, dy,
-    dyaw, iou_before, iou_after; apply it with apply_rigid."""
+    dyaw, iou_before, iou_after and at_edge (the best is on the search window's edge: the true
+    correction may lie past it); apply it with apply_rigid.
+
+    Coarse to fine: every turn (2 deg) and shift (2 cm) in the window on a 2 cm grid, then around
+    the best at 1 cm / 0.5 deg, then the shift (and the turn +-0.5 deg) at full resolution. Each shift sweep scores all
+    shifts at once (_shift_scores). The exhaustive 1 cm / 1 deg search took 4-7 s of CPU a call."""
     full = np.asarray(pred, float)
     c0 = full.mean(0)
-    pred = full[:: len(full) // 6000 + 1] if len(full) > 6000 else full  # coarse search only
+    sub = full[:: len(full) // 6000 + 1] if len(full) > 6000 else full
+    masks = {}
 
-    def score(pts, r, ob):
-        return iou(raster(pts, grid_x, grid_y, r), ob)
+    def ob_at(rc):
+        if rc not in masks:
+            masks[rc] = obs if rc == res else raster(mask_points(obs, grid_x, grid_y, res), grid_x, grid_y, rc)
+        return masks[rc]
 
-    f = max(1, int(round(0.01 / res)))
-    rc = res * f
-    ob_c = raster(mask_points(obs, grid_x, grid_y, res), grid_x, grid_y, rc)
+    def best_shift(pts, base, rc, half):
+        """Best (dx, dy, score) of pts + base + whole-cell shifts within +-half (m) at cell size rc."""
+        n = max(1, int(np.ceil(half / rc - 1e-9)))
+        offs, sc = _shift_scores(pts + base, ob_at(rc), grid_x, grid_y, rc, n)
+        i = int(np.argmax(sc))
+        return base[0] + offs[i, 0] * rc, base[1] + offs[i, 1] * rc, float(sc[i])
+
+    # 1. Coarse: the whole window.
+    rc1 = max(res, 0.02)
     best = (0.0, 0.0, 0.0, -1.0)
-    for dyaw in np.radians(np.arange(-max_rot_deg, max_rot_deg + 0.1, 1.0)):
-        cs, sn = np.cos(dyaw), np.sin(dyaw)
-        rot = (pred - c0) @ np.array([[cs, sn], [-sn, cs]]) + c0
-        for dx in np.arange(-max_shift, max_shift + 1e-9, 0.01):
-            for dy in np.arange(-max_shift, max_shift + 1e-9, 0.01):
-                s = score(rot + [dx, dy], rc, ob_c)
-                if s > best[3]:
-                    best = (dx, dy, dyaw, s)
-    dx0, dy0, dyaw, _ = best
-    cs, sn = np.cos(dyaw), np.sin(dyaw)
-    rot = (full - c0) @ np.array([[cs, sn], [-sn, cs]]) + c0
-    fine = (dx0, dy0, -1.0)
-    for dx in np.arange(dx0 - 0.01, dx0 + 0.0101, res):
-        for dy in np.arange(dy0 - 0.01, dy0 + 0.0101, res):
-            s = score(rot + [dx, dy], res, obs)
-            if s > fine[2]:
-                fine = (dx, dy, s)
-    return {"c0": c0, "dx": float(fine[0]), "dy": float(fine[1]), "dyaw": float(dyaw),
-            "iou_before": score(full, res, obs), "iou_after": float(fine[2])}
+    for deg in np.arange(-max_rot_deg, max_rot_deg + 1e-9, 2.0):
+        dx, dy, sc = best_shift(_rot(sub, c0, np.radians(deg)), np.zeros(2), rc1, max_shift)
+        if sc > best[3]:
+            best = (dx, dy, float(deg), sc)
+    # 2. Around it at 1 cm / 0.5 deg (the turn stays inside the window).
+    rc2 = max(res, 0.01)
+    dx0, dy0, deg0, _ = best
+    best = (dx0, dy0, deg0, -1.0)
+    for deg in np.arange(deg0 - 2.0, deg0 + 2.0 + 1e-9, 0.5):
+        if abs(deg) > max_rot_deg + 1e-9:
+            continue
+        dx, dy, sc = best_shift(_rot(sub, c0, np.radians(deg)), np.array([dx0, dy0]), rc2, rc1 + rc2)
+        if sc > best[3]:
+            best = (dx, dy, float(deg), sc)
+    # 3. The shift at full resolution, all points, at that turn and the ones either side of it.
+    dx0, dy0, deg0, _ = best
+    best = (dx0, dy0, deg0, -1.0)
+    for deg in (deg0, deg0 - 0.5, deg0 + 0.5):
+        if abs(deg) > max_rot_deg + 1e-9:
+            continue
+        dx, dy, sc = best_shift(_rot(full, c0, np.radians(deg)), np.array([dx0, dy0]), res, rc2)
+        if sc > best[3]:
+            best = (dx, dy, float(deg), sc)
+    dx, dy, deg, sc = best
+    dyaw = float(np.radians(deg))
+    edge = max(abs(dx), abs(dy)) > max_shift - 0.5 * rc1 or abs(deg) > max_rot_deg - 0.5
+    return {"c0": c0, "dx": float(dx), "dy": float(dy), "dyaw": dyaw,
+            "iou_before": iou(raster(full, grid_x, grid_y, res), obs), "iou_after": sc, "at_edge": bool(edge),
+            "max_shift": max_shift, "max_rot_deg": max_rot_deg}
 
 
 def apply_rigid(xy, c0, dx, dy, dyaw):
